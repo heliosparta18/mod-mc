@@ -1,0 +1,24 @@
+{
+	"schemaVersion": 1,
+	"id": "aibuilder",
+	"version": "${version}",
+	"name": "AI Builder & Mining Assistant",
+	"description": "Singleplayer-only client AI builder and mining assistant powered by Gemini REST API.",
+	"authors": [
+		"Daffa",
+		"Capwag"
+	],
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"client": [
+			"com.aibuilder.AiBuilderClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.17.3",
+		"minecraft": "~1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}
