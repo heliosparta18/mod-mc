@@ -1,0 +1,166 @@
+package com.daffacandi.liquidglass.client.music.core;
+
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import net.fabricmc.loader.api.FabricLoader;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+public final class MusicConfig {
+	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+	private static final Path CONFIG_PATH = FabricLoader.getInstance().getConfigDir().resolve("clarity-music.json");
+	private static MusicConfig instance;
+
+	public boolean enabled = true;
+	public float volume = 0.75f;
+	public String musicFolder = "clarity-music";
+	public HudCorner corner = HudCorner.BOTTOM_RIGHT;
+	public SourceMode sourceMode = SourceMode.HYBRID;
+	public HudStyle hudStyle = HudStyle.VINYL_WAVE;
+	public boolean showLyrics = true;
+	public int offsetX = 12;
+	public int offsetY = 12;
+	public boolean hideInF3 = true;
+	public boolean dimInMenus = true;
+	public boolean performanceMode = false;
+
+	// Streamer Live Chat Panel
+	public boolean chatEnabled = false;
+	public ChatPlatform chatPlatform = ChatPlatform.TWITCH;
+	public String chatTarget = "";
+
+	public enum ChatPlatform {
+		TWITCH, YOUTUBE, TIKTOK
+	}
+
+	// 3-Band EQ (-12 dB .. +12 dB) & Audio Effects
+	public float eqBassDb = 0.0f;
+	public float eqMidDb = 0.0f;
+	public float eqTrebleDb = 0.0f;
+	public float preampDb = 0.0f;
+	public float balance = 0.0f;       // -1.0 (Left) .. +1.0 (Right)
+	public float virtualizer = 0.0f;   // 0.0 .. 1.0
+	public float reverb = 0.0f;        // 0.0 .. 1.0
+	public boolean vocalBoost = false;
+
+	// Karaoke Lyrics Style
+	public ShadowMode lyricShadow = ShadowMode.SOFT;
+	public boolean lyricAllCaps = true;
+	public int lyricColor = 0xFFFFFFFF;
+	public boolean lyricGlowBeat = true;
+	public String lyricFont = "Default";
+
+	public enum ShadowMode {
+		OFF, SOFT, STRONG
+	}
+
+	public enum HudCorner {
+		TOP_LEFT,
+		TOP_RIGHT,
+		BOTTOM_LEFT,
+		BOTTOM_RIGHT
+	}
+
+	public enum SourceMode {
+		HYBRID,
+		LOCAL,
+		WINDOWS_MEDIA
+	}
+
+	public enum HudStyle {
+		VINYL_WAVE,
+		MINIMAL_CARD
+	}
+
+	public static MusicConfig get() {
+		if (instance == null) {
+			instance = load();
+		}
+		return instance;
+	}
+
+	public static MusicConfig load() {
+		if (!Files.exists(CONFIG_PATH)) {
+			MusicConfig cfg = new MusicConfig();
+			cfg.ensureMusicDir();
+			cfg.save();
+			return cfg;
+		}
+		try {
+			MusicConfig loaded = GSON.fromJson(Files.readString(CONFIG_PATH), MusicConfig.class);
+			if (loaded == null) {
+				loaded = new MusicConfig();
+			}
+			loaded.clamp();
+			loaded.ensureMusicDir();
+			return loaded;
+		} catch (IOException e) {
+			MusicConfig fallback = new MusicConfig();
+			fallback.ensureMusicDir();
+			return fallback;
+		}
+	}
+
+	public void save() {
+		clamp();
+		try {
+			Files.createDirectories(CONFIG_PATH.getParent());
+			Files.writeString(CONFIG_PATH, GSON.toJson(this));
+		} catch (IOException ignored) {
+		}
+	}
+
+	public Path resolveMusicDirectory() {
+		Path path = Path.of(musicFolder);
+		if (path.isAbsolute()) {
+			return path;
+		}
+		return FabricLoader.getInstance().getConfigDir().resolve(musicFolder);
+	}
+
+	private void ensureMusicDir() {
+		try {
+			Files.createDirectories(resolveMusicDirectory());
+		} catch (IOException ignored) {
+		}
+	}
+
+	private void clamp() {
+		volume = Math.max(0.0f, Math.min(1.0f, volume));
+		offsetX = Math.max(0, Math.min(200, offsetX));
+		offsetY = Math.max(0, Math.min(200, offsetY));
+		eqBassDb = Math.max(-12.0f, Math.min(12.0f, eqBassDb));
+		eqMidDb = Math.max(-12.0f, Math.min(12.0f, eqMidDb));
+		eqTrebleDb = Math.max(-12.0f, Math.min(12.0f, eqTrebleDb));
+		preampDb = Math.max(-12.0f, Math.min(12.0f, preampDb));
+		balance = Math.max(-1.0f, Math.min(1.0f, balance));
+		virtualizer = Math.max(0.0f, Math.min(1.0f, virtualizer));
+		reverb = Math.max(0.0f, Math.min(1.0f, reverb));
+		if (corner == null) {
+			corner = HudCorner.BOTTOM_RIGHT;
+		}
+		if (sourceMode == null) {
+			sourceMode = SourceMode.HYBRID;
+		}
+		if (hudStyle == null) {
+			hudStyle = HudStyle.VINYL_WAVE;
+		}
+		if (lyricShadow == null) {
+			lyricShadow = ShadowMode.SOFT;
+		}
+		if (lyricFont == null || lyricFont.isBlank()) {
+			lyricFont = "Default";
+		}
+		if (chatPlatform == null) {
+			chatPlatform = ChatPlatform.TWITCH;
+		}
+		if (chatTarget == null) {
+			chatTarget = "";
+		}
+		if (musicFolder == null || musicFolder.isBlank()) {
+			musicFolder = "clarity-music";
+		}
+	}
+}
