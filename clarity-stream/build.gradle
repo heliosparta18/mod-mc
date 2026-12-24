@@ -4,13 +4,7 @@ plugins {
 }
 
 repositories {
-	maven {
-		name = "Modrinth"
-		url = "https://api.modrinth.com/maven"
-		content {
-			includeGroup "maven.modrinth"
-		}
-	}
+	mavenCentral()
 }
 
 loom {
@@ -29,7 +23,16 @@ dependencies {
 	mappings loom.officialMojangMappings()
 	modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
 	modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-	modImplementation "maven.modrinth:watermedia:3.0.4"
+
+	implementation "org.bytedeco:javacpp:1.5.11"
+	implementation "org.bytedeco:javacpp:1.5.11:windows-x86_64"
+	implementation "org.bytedeco:ffmpeg:7.1-1.5.11"
+	implementation "org.bytedeco:ffmpeg:7.1-1.5.11:windows-x86_64"
+
+	include "org.bytedeco:javacpp:1.5.11"
+	include "org.bytedeco:javacpp:1.5.11:windows-x86_64"
+	include "org.bytedeco:ffmpeg:7.1-1.5.11"
+	include "org.bytedeco:ffmpeg:7.1-1.5.11:windows-x86_64"
 }
 
 processResources {

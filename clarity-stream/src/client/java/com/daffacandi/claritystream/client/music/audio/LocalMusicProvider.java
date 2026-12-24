@@ -22,11 +22,11 @@ import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 /**
- * Local file MusicProvider powered by WATERMeDIA 3.0 (MRL + MediaPlayer + OpenAL).
+ * Local file MusicProvider powered by in-process Native FFmpeg (JavaCPP) + SourceDataLine.
  * Supports .ogg, .wav, .mp3, .flac, .m4a with UTF-8 paths and responsive non-blocking playback.
  */
 public final class LocalMusicProvider implements MusicProvider {
-	private final WaterMediaPlayerService wm = new WaterMediaPlayerService();
+	private final NativeFfmpegAudioService audio = new NativeFfmpegAudioService();
 	private final AlbumArtLoader artLoader = new AlbumArtLoader();
 	private final ScheduledExecutorService ticker = Executors.newSingleThreadScheduledExecutor(r -> {
 		Thread t = new Thread(r, "Clarity-Local-Tick");
@@ -67,15 +67,15 @@ public final class LocalMusicProvider implements MusicProvider {
 	@Override
 	public void togglePlayPause() {
 		if (library.isEmpty()) return;
-		if (wm.currentGeneration() == 0L) {
+		if (audio.currentGeneration() == 0L) {
 			playCurrentTrack();
 			return;
 		}
 		boolean nextPlay = !playing.get();
 		playing.set(nextPlay);
-		wm.setPaused(!nextPlay);
+		audio.setPaused(!nextPlay);
 		TrackEntry entry = library.get(Math.max(0, Math.min(currentIndex, library.size() - 1)));
-		publishState(entry, currentIndex, wm.currentTimeMs(), currentDurationMs,
+		publishState(entry, currentIndex, audio.currentTimeMs(), currentDurationMs,
 				artLoader.getOrRequestThumbnail(entry.path()), lastError);
 	}
 
@@ -97,7 +97,7 @@ public final class LocalMusicProvider implements MusicProvider {
 
 	@Override
 	public void seekTo(long positionMs) {
-		wm.seekTo(positionMs);
+		audio.seekTo(positionMs);
 	}
 
 	@Override
@@ -112,7 +112,7 @@ public final class LocalMusicProvider implements MusicProvider {
 	@Override
 	public void setVolume(float volume) {
 		this.volume = Math.max(0.0f, Math.min(1.0f, volume));
-		wm.setVolume(this.volume);
+		audio.setVolume(this.volume);
 	}
 
 	@Override
@@ -124,7 +124,7 @@ public final class LocalMusicProvider implements MusicProvider {
 			} else {
 				int idx = Math.max(0, Math.min(currentIndex, library.size() - 1));
 				TrackEntry entry = library.get(idx);
-				publishState(entry, idx, wm.currentTimeMs(), currentDurationMs,
+				publishState(entry, idx, audio.currentTimeMs(), currentDurationMs,
 						artLoader.getOrRequestThumbnail(entry.path()), lastError);
 			}
 		});
@@ -151,13 +151,13 @@ public final class LocalMusicProvider implements MusicProvider {
 
 	public void pausePlayback() {
 		playing.set(false);
-		wm.stop();
+		audio.stop();
 	}
 
 	@Override
 	public void close() {
 		playing.set(false);
-		wm.close();
+		audio.close();
 		ticker.shutdownNow();
 		artLoader.close();
 	}
@@ -177,12 +177,12 @@ public final class LocalMusicProvider implements MusicProvider {
 		Identifier art = artLoader.getOrRequestThumbnail(entry.path());
 		publishState(entry, idx, 0L, 0L, art, null);
 
-		String uri = entry.path().toAbsolutePath().toUri().toString();
-		wm.playUriAsync(uri, new WaterMediaPlayerService.Callbacks() {
+		String path = entry.path().toAbsolutePath().toString();
+		audio.playAsync(path, null, new NativeFfmpegAudioService.Callbacks() {
 			@Override
 			public void onBuffering() {
 				if (currentIndex == idx) {
-					publishState(entry, idx, wm.currentTimeMs(), currentDurationMs,
+					publishState(entry, idx, audio.currentTimeMs(), currentDurationMs,
 							artLoader.getOrRequestThumbnail(entry.path()), null);
 				}
 			}
@@ -193,14 +193,14 @@ public final class LocalMusicProvider implements MusicProvider {
 				currentDurationMs = durationMs;
 				playing.set(true);
 				lastError = null;
-				publishState(entry, idx, wm.currentTimeMs(), durationMs,
+				publishState(entry, idx, audio.currentTimeMs(), durationMs,
 						artLoader.getOrRequestThumbnail(entry.path()), null);
 			}
 
 			@Override
 			public void onPaused() {
 				playing.set(false);
-				publishState(entry, idx, wm.currentTimeMs(), currentDurationMs,
+				publishState(entry, idx, audio.currentTimeMs(), currentDurationMs,
 						artLoader.getOrRequestThumbnail(entry.path()), lastError);
 			}
 
@@ -220,6 +220,11 @@ public final class LocalMusicProvider implements MusicProvider {
 					next();
 				}
 			}
+
+			@Override
+			public void onWave(byte[] pcmBytes, int byteCount) {
+				pushWave(pcmBytes, byteCount);
+			}
 		});
 	}
 
@@ -227,18 +232,31 @@ public final class LocalMusicProvider implements MusicProvider {
 		if (!playing.get() || library.isEmpty()) return;
 		int idx = Math.max(0, Math.min(currentIndex, library.size() - 1));
 		TrackEntry entry = library.get(idx);
-		long pos = wm.currentTimeMs();
-		long dur = wm.durationMs();
+		long pos = audio.currentTimeMs();
+		long dur = audio.durationMs();
 		if (dur > 0L) currentDurationMs = dur;
-		updateWaveLevels(pos);
 		publishState(entry, idx, pos, currentDurationMs, artLoader.getOrRequestThumbnail(entry.path()), lastError);
 	}
 
-	private void updateWaveLevels(long posMs) {
-		double t = posMs / 180.0;
-		for (int i = 0; i < waveScratch.length; i++) {
-			float v = (float) (0.35 + 0.45 * Math.abs(Math.sin(t + i * 0.55)));
-			waveScratch[i] = Math.min(1.0f, v);
+	private void pushWave(byte[] bytes, int byteCount) {
+		int sampleCount = byteCount / 2;
+		int bands = waveScratch.length;
+		int stride = Math.max(1, sampleCount / bands);
+		for (int b = 0; b < bands; b++) {
+			int start = b * stride;
+			int end = Math.min(sampleCount, start + stride);
+			double sum = 0.0;
+			int n = 0;
+			for (int i = start; i < end; i += 2) {
+				int lo = bytes[i * 2] & 0xFF;
+				int hi = bytes[i * 2 + 1];
+				short sample = (short) ((hi << 8) | lo);
+				float s = sample / 32768.0f;
+				sum += s * s;
+				n++;
+			}
+			float rms = n > 0 ? (float) Math.sqrt(sum / n) : 0.0f;
+			waveScratch[b] = Math.min(1.0f, rms * 2.8f);
 		}
 		MusicManager.get().updateWaveLevels(waveScratch);
 	}

@@ -21,13 +21,13 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
- * Multi-provider online music engine powered by WATERMeDIA 3.0 (MRL + MediaPlayer + OpenAL)
+ * Multi-provider online music engine powered by in-process Native FFmpeg (JavaCPP) + SourceDataLine
  * with progressive search (YT/JS/SC/AU/BL), responsive instant playback, and smart auto-fallback.
  */
 public final class OnlineMusicProvider implements MusicProvider {
-	private static final Logger LOGGER = LoggerFactory.getLogger("ClarityWaterAudio");
+	private static final Logger LOGGER = LoggerFactory.getLogger("ClarityNativeAudio");
 
-	private final WaterMediaPlayerService wm = new WaterMediaPlayerService();
+	private final NativeFfmpegAudioService audio = new NativeFfmpegAudioService();
 	private final ThumbnailCache thumbnails = new ThumbnailCache();
 	private final OnlineSourceFetcher fetcher = new OnlineSourceFetcher();
 	private final Map<String, String> artworkUrls = new ConcurrentHashMap<>();
@@ -147,47 +147,35 @@ public final class OnlineMusicProvider implements MusicProvider {
 		if (seq != playSeq.get()) return;
 		MusicSourceProvider.TrackCandidate cand = candidateMap.get(item.id());
 
-		// For YouTube, WATERMeDIA 3.0 can resolve watch URL directly via MRL, or use pre-resolved stream URL.
-		String initialUri = null;
+		MusicSourceProvider.ResolvedStream resolved = null;
 		try {
-			if ("yt".equals(item.providerId()) && cand != null && cand.pageOrStreamUrl() != null) {
-				MusicSourceProvider.ResolvedStream cached = null;
-				try {
-					cached = fetcher.resolveStream(cand);
-				} catch (Exception ignored) {
-				}
-				initialUri = (cached != null && cached.url() != null && !cached.url().isBlank())
-						? cached.url()
-						: cand.pageOrStreamUrl();
-			} else if (cand != null) {
-				MusicSourceProvider.ResolvedStream resolved = fetcher.resolveStream(cand);
-				if (resolved != null && resolved.url() != null && !resolved.url().isBlank()) {
-					initialUri = resolved.url();
-				}
-			} else if (item.url() != null && !item.url().isBlank()) {
-				initialUri = item.url();
+			if (cand != null) {
+				resolved = fetcher.resolveStream(cand);
 			}
 		} catch (Exception e) {
-			LOGGER.warn("[OnlineWaterMedia] Gagal resolve stream {}: {}", item.badgeCode(), e.getMessage());
+			LOGGER.warn("[OnlineNativeAudio] Gagal resolve stream {}: {}", item.badgeCode(), e.getMessage());
 		}
 
 		if (seq != playSeq.get()) return;
-		if (initialUri == null || initialUri.isBlank()) {
+		String streamUrl = resolved != null ? resolved.url() : item.url();
+		Map<String, String> headers = resolved != null ? resolved.httpHeaders() : null;
+		if (streamUrl == null || streamUrl.isBlank()) {
 			tryFallbackOrFail(item, idx, seq, item.badgeCode() + " tidak mengembalikan stream");
 			return;
 		}
 
-		playWithWaterMedia(item, idx, seq, initialUri, true);
+		playWithNativeFfmpeg(item, idx, seq, streamUrl, headers, true);
 	}
 
-	private void playWithWaterMedia(SearchResult item, int idx, long seq, String uri, boolean allowFallback) {
+	private void playWithNativeFfmpeg(SearchResult item, int idx, long seq, String uri,
+									  @Nullable Map<String, String> headers, boolean allowFallback) {
 		if (seq != playSeq.get()) return;
-		wm.playUriAsync(uri, new WaterMediaPlayerService.Callbacks() {
+		audio.playAsync(uri, headers, new NativeFfmpegAudioService.Callbacks() {
 			@Override
 			public void onBuffering() {
 				if (seq != playSeq.get()) return;
 				buffering = true;
-				publishState(item, idx, wm.currentTimeMs(), lastError);
+				publishState(item, idx, audio.currentTimeMs(), lastError);
 			}
 
 			@Override
@@ -197,7 +185,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 				playing.set(true);
 				if (durationMs > 0L) currentDurationMs = durationMs;
 				lastError = null;
-				publishState(item, idx, wm.currentTimeMs(), null);
+				publishState(item, idx, audio.currentTimeMs(), null);
 			}
 
 			@Override
@@ -205,7 +193,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 				if (seq != playSeq.get()) return;
 				buffering = false;
 				playing.set(false);
-				publishState(item, idx, wm.currentTimeMs(), lastError);
+				publishState(item, idx, audio.currentTimeMs(), lastError);
 			}
 
 			@Override
@@ -218,7 +206,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 			@Override
 			public void onError(String reason) {
 				if (seq != playSeq.get()) return;
-				LOGGER.warn("[OnlineWaterMedia] {} gagal ({}): {}", item.badgeCode(), item.title(), reason);
+				LOGGER.warn("[OnlineNativeAudio] {} gagal ({}): {}", item.badgeCode(), item.title(), reason);
 				if (allowFallback) {
 					resolveExec.execute(() -> tryFallbackOrFail(item, idx, seq, reason));
 				} else {
@@ -226,6 +214,13 @@ public final class OnlineMusicProvider implements MusicProvider {
 					playing.set(false);
 					setError(trimErr(item.badgeCode() + ": " + reason));
 					publishState(item, idx, 0L, lastError);
+				}
+			}
+
+			@Override
+			public void onWave(byte[] pcmBytes, int byteCount) {
+				if (seq == playSeq.get()) {
+					pushWave(pcmBytes, byteCount);
 				}
 			}
 		});
@@ -241,7 +236,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 					MusicSourceProvider.ResolvedStream altStream = fetcher.resolveStream(altCand);
 					if (altStream != null && altStream.url() != null && !altStream.url().isBlank()) {
 						setError("Dialihkan ke " + alt.badgeCode() + ": " + trimErr(reason));
-						playWithWaterMedia(item, idx, seq, altStream.url(), false);
+						playWithNativeFfmpeg(item, idx, seq, altStream.url(), altStream.httpHeaders(), false);
 						return;
 					}
 				} catch (Exception ignored) {
@@ -277,20 +272,31 @@ public final class OnlineMusicProvider implements MusicProvider {
 		}
 		if (!playing.get() && !buffering) return;
 		SearchResult item = results.get(currentIndex);
-		long pos = wm.currentTimeMs();
-		long dur = wm.durationMs();
+		long pos = audio.currentTimeMs();
+		long dur = audio.durationMs();
 		if (dur > 0L) currentDurationMs = dur;
-		if (playing.get() && !buffering) {
-			updateWaveLevels(pos);
-		}
 		publishState(item, currentIndex, pos, lastError);
 	}
 
-	private void updateWaveLevels(long posMs) {
-		double t = posMs / 170.0;
-		for (int i = 0; i < waveScratch.length; i++) {
-			float v = (float) (0.35 + 0.50 * Math.abs(Math.sin(t + i * 0.6)));
-			waveScratch[i] = Math.min(1.0f, v);
+	private void pushWave(byte[] bytes, int byteCount) {
+		int sampleCount = byteCount / 2;
+		int bands = waveScratch.length;
+		int stride = Math.max(1, sampleCount / bands);
+		for (int b = 0; b < bands; b++) {
+			int start = b * stride;
+			int end = Math.min(sampleCount, start + stride);
+			double sum = 0.0;
+			int n = 0;
+			for (int i = start; i < end; i += 2) {
+				int lo = bytes[i * 2] & 0xFF;
+				int hi = bytes[i * 2 + 1];
+				short sample = (short) ((hi << 8) | lo);
+				float s = sample / 32768.0f;
+				sum += s * s;
+				n++;
+			}
+			float rms = n > 0 ? (float) Math.sqrt(sum / n) : 0.0f;
+			waveScratch[b] = Math.min(1.0f, rms * 2.8f);
 		}
 		MusicManager.get().updateWaveLevels(waveScratch);
 	}
@@ -303,7 +309,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 		playSeq.incrementAndGet();
 		playing.set(false);
 		buffering = false;
-		wm.stop();
+		audio.stop();
 	}
 
 	@Override
@@ -314,9 +320,9 @@ public final class OnlineMusicProvider implements MusicProvider {
 		}
 		boolean nextPlay = !playing.get();
 		playing.set(nextPlay);
-		wm.setPaused(!nextPlay);
+		audio.setPaused(!nextPlay);
 		if (currentIndex >= 0 && currentIndex < results.size()) {
-			publishState(results.get(currentIndex), currentIndex, wm.currentTimeMs(), lastError);
+			publishState(results.get(currentIndex), currentIndex, audio.currentTimeMs(), lastError);
 		}
 	}
 
@@ -338,7 +344,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 
 	@Override
 	public void seekTo(long positionMs) {
-		wm.seekTo(positionMs);
+		audio.seekTo(positionMs);
 	}
 
 	@Override
@@ -349,7 +355,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 	@Override
 	public void setVolume(float volume) {
 		this.volume = Math.max(0.0f, Math.min(1.0f, volume));
-		wm.setVolume(this.volume);
+		audio.setVolume(this.volume);
 	}
 
 	@Override
@@ -360,7 +366,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 	@Override
 	public void close() {
 		pausePlayback();
-		wm.close();
+		audio.close();
 		resolveExec.shutdownNow();
 		ticker.shutdownNow();
 		fetcher.close();
