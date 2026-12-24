@@ -146,6 +146,15 @@ public final class OnlineMusicProvider implements MusicProvider {
 
 	private void startStreamWithFallback(SearchResult item, int idx, long seq) {
 		if (seq != playSeq.get()) return;
+
+		// 1. Instant local disk cache HIT (< 0.5s, zero yt-dlp & zero network)
+		java.nio.file.Path cachedFile = fetcher.getCachedAudioFile(item.id());
+		if (cachedFile != null) {
+			LOGGER.info("[OnlineNativeAudio] Cache HIT for {} -> {}", item.id(), cachedFile.getFileName());
+			playWithNativeFfmpeg(item, idx, seq, cachedFile.toAbsolutePath().toString(), null, false);
+			return;
+		}
+
 		MusicSourceProvider.TrackCandidate cand = candidateMap.get(item.id());
 
 		MusicSourceProvider.ResolvedStream resolved = null;
@@ -165,6 +174,8 @@ public final class OnlineMusicProvider implements MusicProvider {
 			return;
 		}
 
+		// Save to disk cache in background so the next play is instant
+		fetcher.cacheAudioAsync(item.id(), streamUrl, headers);
 		playWithNativeFfmpeg(item, idx, seq, streamUrl, headers, false);
 	}
 

@@ -60,7 +60,10 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 	private static final String BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 	private static final Pattern SC_CLIENT_ID_PATTERN = Pattern.compile("client_id\\s*[:=]\\s*[\"']?([a-zA-Z0-9]{20,40})");
 	private static final Pattern SC_SCRIPT_PATTERN = Pattern.compile("https://a-v2\\.sndcdn\\.com/assets/[^\"']+\\.js");
-	private static final long STREAM_TTL_MS = 15L * 60L * 1000L;
+	private static final long STREAM_TTL_MS = 30L * 60L * 1000L;
+	private static final long MAX_DISK_CACHE_BYTES = 150L * 1024L * 1024L;
+	private static final Path DISK_CACHE_DIR = FabricLoader.getInstance().getConfigDir().resolve("clarity-stream").resolve("cache");
+	private final Set<String> downloadingCache = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
 	private final HttpClient http = HttpClient.newBuilder()
 			.version(HttpClient.Version.HTTP_2)
@@ -865,28 +868,138 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 		}
 	}
 
+	@Nullable
+	public Path getCachedAudioFile(String trackId) {
+		try {
+			String safe = trackId.replaceAll("[^a-zA-Z0-9_-]", "_");
+			Path p = DISK_CACHE_DIR.resolve(safe + ".media");
+			if (Files.isRegularFile(p) && Files.size(p) > 16_384L) {
+				return p;
+			}
+		} catch (Exception ignored) {
+		}
+		return null;
+	}
+
+	public void cacheAudioAsync(String trackId, String url, @Nullable Map<String, String> headers) {
+		if (url == null || !(url.startsWith("http://") || url.startsWith("https://"))) return;
+		if (url.contains(".m3u8")) return;
+		String safe = trackId.replaceAll("[^a-zA-Z0-9_-]", "_");
+		Path target = DISK_CACHE_DIR.resolve(safe + ".media");
+		if (Files.isRegularFile(target) || !downloadingCache.add(safe)) return;
+
+		searchPool.execute(() -> {
+			Path tmp = DISK_CACHE_DIR.resolve(safe + ".tmp");
+			try {
+				Files.createDirectories(DISK_CACHE_DIR);
+				HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(url))
+						.timeout(Duration.ofSeconds(30))
+						.header("User-Agent", BROWSER_UA)
+						.GET();
+				if (headers != null) {
+					for (var e : headers.entrySet()) {
+						if (!"User-Agent".equalsIgnoreCase(e.getKey())) {
+							rb.header(e.getKey(), e.getValue());
+						}
+					}
+				}
+				HttpResponse<InputStream> resp = http.send(rb.build(), HttpResponse.BodyHandlers.ofInputStream());
+				if (resp.statusCode() == 200) {
+					try (InputStream in = resp.body()) {
+						Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
+					}
+					if (Files.size(tmp) > 16_384L) {
+						try {
+							Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+						} catch (Exception e) {
+							Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
+						}
+						LOGGER.info("[ClarityCache] Cached {} ({} KB)", safe, Files.size(target) / 1024L);
+						evictOldCacheIfNeeded();
+					} else {
+						Files.deleteIfExists(tmp);
+					}
+				}
+			} catch (Exception e) {
+				try { Files.deleteIfExists(tmp); } catch (Exception ignored) {}
+				LOGGER.debug("[ClarityCache] Skip cache {}: {}", safe, e.getMessage());
+			} finally {
+				downloadingCache.remove(safe);
+			}
+		});
+	}
+
+	private void evictOldCacheIfNeeded() {
+		try (var stream = Files.list(DISK_CACHE_DIR)) {
+			List<Path> files = new ArrayList<>();
+			long total = 0L;
+			for (Path p : stream.toList()) {
+				if (p.toString().endsWith(".media") && Files.isRegularFile(p)) {
+					files.add(p);
+					total += Files.size(p);
+				}
+			}
+			if (total <= MAX_DISK_CACHE_BYTES) return;
+			files.sort((a, b) -> {
+				try {
+					return Files.getLastModifiedTime(a).compareTo(Files.getLastModifiedTime(b));
+				} catch (Exception e) {
+					return 0;
+				}
+			});
+			for (Path p : files) {
+				if (total <= MAX_DISK_CACHE_BYTES * 0.8) break;
+				long sz = Files.size(p);
+				Files.deleteIfExists(p);
+				total -= sz;
+			}
+		} catch (Exception ignored) {
+		}
+	}
+
 	private ResolvedStream resolveFullAudioBridge(TrackCandidate track, @Nullable String previewFallback) throws Exception {
 		String q = (track.artist() + " " + track.title()).trim();
 		String artistNorm = track.artist().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "").trim();
 		String titleNorm = track.title().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "").trim();
 
-		// Prioritize YouTube Music FIRST so official artist songs always match the requested artist!
-		for (String fallbackPid : new String[] { "yt", "js" }) {
-			MusicSourceProvider fb = providerById.get(fallbackPid);
+		// 1. Try fast HTTP providers FIRST ONLY on strict exact title + artist match (avoids slow yt-dlp)
+		for (String fastPid : new String[] { "js", "sc" }) {
+			MusicSourceProvider fb = providerById.get(fastPid);
 			if (fb == null) continue;
 			try {
 				List<TrackCandidate> matches = fb.search(q, 5);
+				for (TrackCandidate m : matches) {
+					String mt = m.title().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "");
+					String ma = m.artist().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "");
+					boolean titleHit = !titleNorm.isEmpty() && mt.contains(titleNorm);
+					boolean artistHit = !artistNorm.isEmpty() && (ma.contains(artistNorm) || mt.contains(artistNorm));
+					if (titleHit && artistHit) {
+						ResolvedStream rs = resolveStream(m);
+						if (rs != null && rs.url() != null && !rs.url().isBlank()) {
+							LOGGER.info("[ClarityMusic][{}] Fast exact-match bridge via {} for {}", track.badgeCode(), fastPid.toUpperCase(Locale.ROOT), track.title());
+							return rs;
+						}
+					}
+				}
+			} catch (Exception e) {
+				LOGGER.debug("[ClarityMusic][{}] Fast bridge via {} skipped: {}", track.badgeCode(), fastPid, e.getMessage());
+			}
+		}
+
+		// 2. Fallback to YouTube Music (exact match preferred, else top result)
+		MusicSourceProvider yt = providerById.get("yt");
+		if (yt != null) {
+			try {
+				List<TrackCandidate> matches = yt.search(q, 5);
 				TrackCandidate best = null;
 				for (TrackCandidate m : matches) {
 					String hay = (m.title() + " " + m.artist()).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "");
-					boolean titleHit = !titleNorm.isEmpty() && hay.contains(titleNorm);
-					boolean artistHit = !artistNorm.isEmpty() && hay.contains(artistNorm);
-					if (titleHit && artistHit) {
+					if (!titleNorm.isEmpty() && hay.contains(titleNorm) && !artistNorm.isEmpty() && hay.contains(artistNorm)) {
 						best = m;
 						break;
 					}
 				}
-				if (best == null && "yt".equals(fallbackPid) && !matches.isEmpty()) {
+				if (best == null && !matches.isEmpty()) {
 					best = matches.get(0);
 				}
 				if (best != null) {
@@ -896,7 +1009,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 					}
 				}
 			} catch (Exception e) {
-				LOGGER.debug("[ClarityMusic][{}] Bridge via {} skipped: {}", track.badgeCode(), fallbackPid, e.getMessage());
+				LOGGER.debug("[ClarityMusic][{}] Bridge via YT skipped: {}", track.badgeCode(), e.getMessage());
 			}
 		}
 		if (previewFallback != null && !previewFallback.isBlank()) {
