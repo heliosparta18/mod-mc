@@ -40,6 +40,10 @@ public final class MusicConfig {
 
 	// SoundCloud client_id cache
 	public String scClientId = "";
+	// Optional API keys for Jamendo (copyright-free audio) & Spotify Web API (metadata)
+	public String jamendoClientId = "";
+	public String spotifyClientId = "";
+	public String spotifyClientSecret = "";
 
 	// SociaBuzz MediaShare HUD
 	public MediaPosition mediaPosition = MediaPosition.TOP_CENTER;

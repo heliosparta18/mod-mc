@@ -93,6 +93,9 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 	private volatile String cachedBuvid3;
 	@Nullable
 	private volatile Path cachedYtDlpBin;
+	@Nullable
+	private volatile String cachedSpotifyToken;
+	private volatile long spotifyTokenExpiresAtMs = 0L;
 
 	public record ProviderInfo(ProviderStatus status, int count, @Nullable String error) {
 		public static final ProviderInfo IDLE = new ProviderInfo(ProviderStatus.IDLE, 0, null);
@@ -103,11 +106,15 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 
 	public OnlineSourceFetcher() {
 		this.providers = List.of(
+				new YouTubeMusicProvider(),
 				new JioSaavnProvider(),
 				new SoundCloudProvider(),
-				new YouTubeMusicProvider(),
+				new DeezerProvider(),
+				new ItunesProvider(),
 				new AudiusProvider(),
-				new BilibiliProvider()
+				new BilibiliProvider(),
+				new JamendoProvider(),
+				new SpotifyMetadataProvider()
 		);
 		for (MusicSourceProvider p : providers) {
 			providerById.put(p.id(), p);
@@ -294,7 +301,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 	}
 
 	private static List<TrackCandidate> interleaveBuckets(Map<String, List<TrackCandidate>> buckets, int limit) {
-		String[] order = { "yt", "js", "sc", "au", "bl" };
+		String[] order = { "yt", "dz", "it", "js", "sc", "sp", "jm", "au", "bl" };
 		Map<String, TrackCandidate> out = new LinkedHashMap<>();
 		Set<String> seenMeta = new LinkedHashSet<>();
 		int maxLen = 0;
@@ -807,6 +814,234 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 					if (out.size() >= limit) return;
 				}
 			}
+		}
+	}
+
+	private ResolvedStream resolveFullAudioBridge(TrackCandidate track, @Nullable String previewFallback) throws Exception {
+		String q = (track.artist() + " " + track.title()).trim();
+		for (String fallbackPid : new String[] { "js", "yt" }) {
+			MusicSourceProvider fb = providerById.get(fallbackPid);
+			if (fb == null) continue;
+			try {
+				List<TrackCandidate> matches = fb.search(q, 3);
+				if (!matches.isEmpty()) {
+					ResolvedStream rs = resolveStream(matches.get(0));
+					if (rs != null && rs.url() != null && !rs.url().isBlank()) {
+						return rs;
+					}
+				}
+			} catch (Exception e) {
+				LOGGER.debug("[ClarityMusic][{}] Bridge via {} skipped: {}", track.badgeCode(), fallbackPid, e.getMessage());
+			}
+		}
+		if (previewFallback != null && !previewFallback.isBlank()) {
+			return new ResolvedStream(previewFallback, Map.of("User-Agent", BROWSER_UA), true);
+		}
+		throw new IllegalStateException("Tidak ada sumber audio penuh untuk " + track.title());
+	}
+
+	// ==================== 6. DeezerProvider ([DZ]) ====================
+	private final class DeezerProvider implements MusicSourceProvider {
+		@Override public String id() { return "dz"; }
+		@Override public String badgeCode() { return "DZ"; }
+		@Override public int badgeColor() { return 0xFFEF5466; }
+
+		@Override
+		public List<TrackCandidate> search(String query, int limit) throws Exception {
+			String url = "https://api.deezer.com/search?q=" + URLEncoder.encode(query, StandardCharsets.UTF_8) + "&limit=" + limit;
+			String body = httpGet(url, null, 3800);
+			JsonObject root = GSON.fromJson(body, JsonObject.class);
+			if (root == null || !root.has("data") || !root.get("data").isJsonArray()) return List.of();
+			List<TrackCandidate> out = new ArrayList<>();
+			for (JsonElement el : root.getAsJsonArray("data")) {
+				if (!el.isJsonObject()) continue;
+				JsonObject o = el.getAsJsonObject();
+				String id = optStr(o, "id", "");
+				String title = optStr(o, "title", "");
+				if (id.isEmpty() || title.isEmpty()) continue;
+				String artist = (o.has("artist") && o.get("artist").isJsonObject())
+						? optStr(o.getAsJsonObject("artist"), "name", "Deezer") : "Deezer";
+				String artUrl = null;
+				if (o.has("album") && o.get("album").isJsonObject()) {
+					JsonObject alb = o.getAsJsonObject("album");
+					artUrl = optStr(alb, "cover_big", optStr(alb, "cover_medium", null));
+				}
+				long durMs = o.has("duration") && !o.get("duration").isJsonNull() ? o.get("duration").getAsLong() * 1000L : 0L;
+				String preview = optStr(o, "preview", "");
+				out.add(new TrackCandidate(id, id(), badgeCode(), badgeColor(), title, artist, preview, artUrl, durMs));
+			}
+			return out;
+		}
+
+		@Override
+		public ResolvedStream resolvePlayableStream(TrackCandidate track) throws Exception {
+			return resolveFullAudioBridge(track, track.pageOrStreamUrl());
+		}
+	}
+
+	// ==================== 7. ItunesProvider ([IT]) ====================
+	private final class ItunesProvider implements MusicSourceProvider {
+		@Override public String id() { return "it"; }
+		@Override public String badgeCode() { return "IT"; }
+		@Override public int badgeColor() { return 0xFFFA2D48; }
+
+		@Override
+		public List<TrackCandidate> search(String query, int limit) throws Exception {
+			String url = "https://itunes.apple.com/search?term=" + URLEncoder.encode(query, StandardCharsets.UTF_8)
+					+ "&media=music&entity=song&limit=" + limit;
+			String body = httpGet(url, null, 3800);
+			JsonObject root = GSON.fromJson(body, JsonObject.class);
+			if (root == null || !root.has("results") || !root.get("results").isJsonArray()) return List.of();
+			List<TrackCandidate> out = new ArrayList<>();
+			for (JsonElement el : root.getAsJsonArray("results")) {
+				if (!el.isJsonObject()) continue;
+				JsonObject o = el.getAsJsonObject();
+				String id = optStr(o, "trackId", "");
+				String title = optStr(o, "trackName", "");
+				if (id.isEmpty() || title.isEmpty()) continue;
+				String artist = optStr(o, "artistName", "iTunes");
+				String artUrl = optStr(o, "artworkUrl100", null);
+				if (artUrl != null) artUrl = artUrl.replace("100x100bb", "600x600bb");
+				long durMs = o.has("trackTimeMillis") && !o.get("trackTimeMillis").isJsonNull()
+						? o.get("trackTimeMillis").getAsLong() : 0L;
+				String preview = optStr(o, "previewUrl", "");
+				out.add(new TrackCandidate(id, id(), badgeCode(), badgeColor(), title, artist, preview, artUrl, durMs));
+			}
+			return out;
+		}
+
+		@Override
+		public ResolvedStream resolvePlayableStream(TrackCandidate track) throws Exception {
+			return resolveFullAudioBridge(track, track.pageOrStreamUrl());
+		}
+	}
+
+	// ==================== 8. JamendoProvider ([JM]) ====================
+	private final class JamendoProvider implements MusicSourceProvider {
+		@Override public String id() { return "jm"; }
+		@Override public String badgeCode() { return "JM"; }
+		@Override public int badgeColor() { return 0xFF22C55E; }
+
+		@Override
+		public List<TrackCandidate> search(String query, int limit) throws Exception {
+			String clientId = MusicConfig.get().jamendoClientId;
+			if (clientId == null || clientId.isBlank()) {
+				return List.of();
+			}
+			String url = "https://api.jamendo.com/v3.0/tracks/?client_id=" + URLEncoder.encode(clientId.trim(), StandardCharsets.UTF_8)
+					+ "&format=json&limit=" + limit + "&search=" + URLEncoder.encode(query, StandardCharsets.UTF_8);
+			String body = httpGet(url, null, 3800);
+			JsonObject root = GSON.fromJson(body, JsonObject.class);
+			if (root == null || !root.has("results") || !root.get("results").isJsonArray()) return List.of();
+			List<TrackCandidate> out = new ArrayList<>();
+			for (JsonElement el : root.getAsJsonArray("results")) {
+				if (!el.isJsonObject()) continue;
+				JsonObject o = el.getAsJsonObject();
+				String id = optStr(o, "id", "");
+				String title = optStr(o, "name", "");
+				String audio = optStr(o, "audio", "");
+				if (id.isEmpty() || title.isEmpty() || audio.isEmpty()) continue;
+				String artist = optStr(o, "artist_name", "Jamendo");
+				String artUrl = optStr(o, "album_image", optStr(o, "image", null));
+				long durMs = o.has("duration") && !o.get("duration").isJsonNull() ? o.get("duration").getAsLong() * 1000L : 0L;
+				out.add(new TrackCandidate(id, id(), badgeCode(), badgeColor(), title, artist, audio, artUrl, durMs));
+			}
+			return out;
+		}
+
+		@Override
+		public ResolvedStream resolvePlayableStream(TrackCandidate track) {
+			return new ResolvedStream(track.pageOrStreamUrl(), Map.of("User-Agent", BROWSER_UA), true);
+		}
+	}
+
+	// ==================== 9. SpotifyMetadataProvider ([SP]) ====================
+	private final class SpotifyMetadataProvider implements MusicSourceProvider {
+		@Override public String id() { return "sp"; }
+		@Override public String badgeCode() { return "SP"; }
+		@Override public int badgeColor() { return 0xFF1DB954; }
+
+		@Override
+		public List<TrackCandidate> search(String query, int limit) throws Exception {
+			String token = getSpotifyToken();
+			if (token == null || token.isBlank()) {
+				return List.of();
+			}
+			String url = "https://api.spotify.com/v1/search?type=track&limit=" + Math.min(25, limit)
+					+ "&q=" + URLEncoder.encode(query, StandardCharsets.UTF_8);
+			HttpRequest spReq = HttpRequest.newBuilder(URI.create(url))
+					.timeout(Duration.ofMillis(3800))
+					.header("Authorization", "Bearer " + token)
+					.header("User-Agent", BROWSER_UA)
+					.GET()
+					.build();
+			HttpResponse<String> spResp = http.send(spReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+			if (spResp.statusCode() != 200) throw new IllegalStateException("Spotify HTTP " + spResp.statusCode());
+			String body = spResp.body();
+			JsonObject root = GSON.fromJson(body, JsonObject.class);
+			if (root == null || !root.has("tracks") || !root.get("tracks").isJsonObject()) return List.of();
+			JsonObject tracks = root.getAsJsonObject("tracks");
+			if (!tracks.has("items") || !tracks.get("items").isJsonArray()) return List.of();
+			List<TrackCandidate> out = new ArrayList<>();
+			for (JsonElement el : tracks.getAsJsonArray("items")) {
+				if (!el.isJsonObject()) continue;
+				JsonObject o = el.getAsJsonObject();
+				String id = optStr(o, "id", "");
+				String title = optStr(o, "name", "");
+				if (id.isEmpty() || title.isEmpty()) continue;
+				String artist = "Spotify";
+				if (o.has("artists") && o.get("artists").isJsonArray() && o.getAsJsonArray("artists").size() > 0) {
+					artist = optStr(o.getAsJsonArray("artists").get(0).getAsJsonObject(), "name", "Spotify");
+				}
+				String artUrl = null;
+				if (o.has("album") && o.get("album").isJsonObject()) {
+					JsonObject alb = o.getAsJsonObject("album");
+					if (alb.has("images") && alb.get("images").isJsonArray() && alb.getAsJsonArray("images").size() > 0) {
+						artUrl = optStr(alb.getAsJsonArray("images").get(0).getAsJsonObject(), "url", null);
+					}
+				}
+				long durMs = o.has("duration_ms") && !o.get("duration_ms").isJsonNull() ? o.get("duration_ms").getAsLong() : 0L;
+				String preview = optStr(o, "preview_url", "");
+				out.add(new TrackCandidate(id, id(), badgeCode(), badgeColor(), title, artist, preview, artUrl, durMs));
+			}
+			return out;
+		}
+
+		@Override
+		public ResolvedStream resolvePlayableStream(TrackCandidate track) throws Exception {
+			return resolveFullAudioBridge(track, track.pageOrStreamUrl());
+		}
+
+		@Nullable
+		private String getSpotifyToken() {
+			String cid = MusicConfig.get().spotifyClientId;
+			String secret = MusicConfig.get().spotifyClientSecret;
+			if (cid == null || cid.isBlank() || secret == null || secret.isBlank()) return null;
+			if (cachedSpotifyToken != null && System.currentTimeMillis() < spotifyTokenExpiresAtMs) {
+				return cachedSpotifyToken;
+			}
+			try {
+				String auth = Base64.getEncoder().encodeToString((cid.trim() + ":" + secret.trim()).getBytes(StandardCharsets.UTF_8));
+				HttpRequest req = HttpRequest.newBuilder(URI.create("https://accounts.spotify.com/api/token"))
+						.timeout(Duration.ofSeconds(4))
+						.header("Authorization", "Basic " + auth)
+						.header("Content-Type", "application/x-www-form-urlencoded")
+						.POST(HttpRequest.BodyPublishers.ofString("grant_type=client_credentials"))
+						.build();
+				HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+				if (resp.statusCode() == 200) {
+					JsonObject jo = GSON.fromJson(resp.body(), JsonObject.class);
+					if (jo != null && jo.has("access_token")) {
+						cachedSpotifyToken = jo.get("access_token").getAsString();
+						long expSec = jo.has("expires_in") ? jo.get("expires_in").getAsLong() : 3600L;
+						spotifyTokenExpiresAtMs = System.currentTimeMillis() + Math.max(60L, expSec - 60L) * 1000L;
+						return cachedSpotifyToken;
+					}
+				}
+			} catch (Exception e) {
+				LOGGER.debug("[ClaritySearch][SP] Token fetch failed: {}", e.getMessage());
+			}
+			return null;
 		}
 	}
 

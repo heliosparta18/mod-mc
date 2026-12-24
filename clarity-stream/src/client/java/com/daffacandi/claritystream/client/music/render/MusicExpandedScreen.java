@@ -251,6 +251,10 @@ public final class MusicExpandedScreen extends Screen {
 					case "yt" -> "YT";
 					case "js" -> "JS";
 					case "sc" -> "SC";
+					case "dz" -> "DZ";
+					case "it" -> "IT";
+					case "sp" -> "SP";
+					case "jm" -> "JM";
 					case "au" -> "AU";
 					case "bl" -> "BL";
 					default -> "All";
@@ -873,11 +877,12 @@ public final class MusicExpandedScreen extends Screen {
 			int dropX = leftX + boxW + 3;
 			int popW = 128;
 			int popX = Math.max(leftX, Math.min(dropX + dropW - popW, leftX + leftW - popW + 20));
-			int popY = bodyY + 18;
-			String[] ids = { "all", "yt", "js", "sc", "au", "bl" };
+			int popH = 10 * 14 + 6;
+			int popY = Math.min(bodyY + 18, Math.max(4, this.height - popH - 4));
+			String[] ids = { "all", "yt", "dz", "it", "js", "sc", "sp", "jm", "au", "bl" };
 			for (int i = 0; i < ids.length; i++) {
-				int iy = popY + 3 + i * 16;
-				if (inside(mx, my, popX + 2, iy, popW - 4, 15)) {
+				int iy = popY + 3 + i * 14;
+				if (inside(mx, my, popX + 2, iy, popW - 4, 13)) {
 					onlineFilter = ids[i];
 					playlistScroll = 0;
 					isSourceDropdownOpen = false;
@@ -1468,11 +1473,11 @@ public final class MusicExpandedScreen extends Screen {
 		int dropX = leftX + boxW + 3;
 		int popW = 128;
 		int popX = Math.max(leftX, Math.min(dropX + dropW - popW, leftX + leftW - popW + 20));
-		int popY = bodyY + 18;
-		String[] ids = { "all", "yt", "js", "sc", "au", "bl" };
-		String[] names = { "All", "YouTube (YT)", "JioSaavn (JS)", "SoundCloud (SC)", "Audius (AU)", "Bilibili (BL)" };
-		int[] colors = { 0xFF94A3B8, 0xFFFF4D4D, 0xFF2BC5B4, 0xFFFF6B00, 0xFFA855F7, 0xFF00AEEC };
-		int popH = ids.length * 16 + 6;
+		String[] ids = { "all", "yt", "dz", "it", "js", "sc", "sp", "jm", "au", "bl" };
+		String[] names = { "All", "YouTube (YT)", "Deezer (DZ)", "iTunes (IT)", "JioSaavn (JS)", "SoundCloud (SC)", "Spotify (SP)", "Jamendo (JM)", "Audius (AU)", "Bilibili (BL)" };
+		int[] colors = { 0xFF94A3B8, 0xFFFF4D4D, 0xFFEF5466, 0xFFFA2D48, 0xFF2BC5B4, 0xFFFF6B00, 0xFF1DB954, 0xFF22C55E, 0xFFA855F7, 0xFF00AEEC };
+		int popH = ids.length * 14 + 6;
+		int popY = Math.min(bodyY + 18, Math.max(4, this.height - popH - 4));
 		// Solid dark-glass background + thin border so items behind never bleed through
 		g.fill(popX - 1, popY - 1, popX + popW + 1, popY + popH + 1, 0x66FFFFFF);
 		g.fill(popX, popY, popX + popW, popY + popH, 0xF20D121D);
@@ -1480,29 +1485,29 @@ public final class MusicExpandedScreen extends Screen {
 		HybridMusicProvider hybrid = (MusicManager.get().provider() instanceof HybridMusicProvider h) ? h : null;
 		String hoveredError = null;
 		for (int i = 0; i < ids.length; i++) {
-			int iy = popY + 3 + i * 16;
+			int iy = popY + 3 + i * 14;
 			boolean sel = ids[i].equals(onlineFilter);
-			boolean hov = inside(mouseX, mouseY, popX + 2, iy, popW - 4, 15);
+			boolean hov = inside(mouseX, mouseY, popX + 2, iy, popW - 4, 13);
 			if (sel || hov) {
-				g.fill(popX + 2, iy, popX + popW - 2, iy + 15, sel ? 0x44FFFFFF : 0x28FFFFFF);
+				g.fill(popX + 2, iy, popX + popW - 2, iy + 13, sel ? 0x44FFFFFF : 0x28FFFFFF);
 			}
-			g.fill(popX + 6, iy + 5, popX + 10, iy + 9, colors[i]);
-			g.drawString(font, names[i], popX + 14, iy + 4, sel ? 0xFFFFFFFF : titleColor, false);
+			g.fill(popX + 6, iy + 4, popX + 10, iy + 8, colors[i]);
+			g.drawString(font, names[i], popX + 14, iy + 3, sel ? 0xFFFFFFFF : titleColor, false);
 
 			if (i > 0 && hybrid != null) {
 				var info = hybrid.onlineProviderInfo(ids[i]);
 				if (info.status() == com.daffacandi.claritystream.client.music.audio.MusicSourceProvider.ProviderStatus.LOADING) {
 					String dots = ((System.currentTimeMillis() / 250L) % 2L == 0L) ? "..." : "..";
-					g.drawString(font, dots, popX + popW - font.width(dots) - 5, iy + 4, 0xFFFACC15, false);
+					g.drawString(font, dots, popX + popW - font.width(dots) - 5, iy + 3, 0xFFFACC15, false);
 				} else if (info.status() == com.daffacandi.claritystream.client.music.audio.MusicSourceProvider.ProviderStatus.ERROR) {
 					String errTag = "• Err";
-					g.drawString(font, errTag, popX + popW - font.width(errTag) - 5, iy + 4, 0xFFF87171, false);
+					g.drawString(font, errTag, popX + popW - font.width(errTag) - 5, iy + 3, 0xFFF87171, false);
 					if (hov && info.error() != null && !info.error().isBlank()) {
 						hoveredError = info.error();
 					}
 				} else if (info.status() == com.daffacandi.claritystream.client.music.audio.MusicSourceProvider.ProviderStatus.OK) {
 					String okTag = "• " + info.count();
-					g.drawString(font, okTag, popX + popW - font.width(okTag) - 5, iy + 4, 0xFF4ADE80, false);
+					g.drawString(font, okTag, popX + popW - font.width(okTag) - 5, iy + 3, 0xFF4ADE80, false);
 				}
 			}
 		}
@@ -1519,8 +1524,12 @@ public final class MusicExpandedScreen extends Screen {
 	private static String sourceDisplayName(String id) {
 		return switch (id) {
 			case "yt" -> "YouTube";
+			case "dz" -> "Deezer";
+			case "it" -> "iTunes";
 			case "js" -> "JioSaavn";
 			case "sc" -> "SoundCloud";
+			case "sp" -> "Spotify";
+			case "jm" -> "Jamendo";
 			case "au" -> "Audius";
 			case "bl" -> "Bilibili";
 			default -> "Semua Sumber";
