@@ -107,13 +107,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 		long sid = fetcher.nextSearchId();
 		fetcher.searchProgressive(query.trim(), sid,
 				list -> applyCandidates(list, onPartialResults),
-				() -> {
-					fetcher.preResolveTopYtOnly(this.results.stream()
-							.map(r -> candidateMap.get(r.id()))
-							.filter(java.util.Objects::nonNull)
-							.toList());
-					onAllDone.run();
-				});
+				onAllDone);
 	}
 
 	private void applyCandidates(List<MusicSourceProvider.TrackCandidate> list, Consumer<List<SearchResult>> onResults) {

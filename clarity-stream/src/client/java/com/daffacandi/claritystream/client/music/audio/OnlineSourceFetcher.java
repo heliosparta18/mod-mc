@@ -290,9 +290,10 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 		CompletableFuture<ResolvedStream> existing = inFlightResolves.putIfAbsent(cacheKey, created);
 		if (existing != null) {
 			try {
-				return existing.get(16, TimeUnit.SECONDS);
+				return existing.get(45, TimeUnit.SECONDS);
 			} catch (Exception e) {
-				throw new IllegalStateException("Resolve failed/timeout: " + e.getMessage(), e);
+				String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+				throw new IllegalStateException("Resolve failed/timeout: " + msg, e);
 			}
 		}
 		try {
@@ -720,12 +721,16 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 		public ResolvedStream resolvePlayableStream(TrackCandidate track) throws Exception {
 			Path bin = ensureYtDlpBinary();
 			if (bin == null) throw new IllegalStateException("yt-dlp tidak tersedia");
+			// Keep at most 1 yt-dlp process alive so CPU never chokes on parallel Python workers
+			synchronized (ytDlpLock) {
+				destroyActiveProcesses();
+			}
 			Process proc = null;
 			try {
 				proc = new ProcessBuilder(
 						bin.toAbsolutePath().toString(),
 						"--no-playlist", "--no-warnings", "--no-check-certificates",
-						"--no-cache-dir", "--socket-timeout", "6",
+						"--no-cache-dir", "--extractor-retries", "1", "--socket-timeout", "8",
 						"-f", "140/251/bestaudio/best",
 						"-g", track.pageOrStreamUrl()
 				).start();
@@ -741,9 +746,9 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 						}
 					}
 				}
-				if (!proc.waitFor(15, TimeUnit.SECONDS)) {
+				if (!proc.waitFor(30, TimeUnit.SECONDS)) {
 					proc.destroyForcibly();
-					throw new IllegalStateException("Timeout yt-dlp (>15s)");
+					throw new IllegalStateException("Timeout yt-dlp (>30s)");
 				}
 				if (urlLine == null) throw new IllegalStateException("yt-dlp tidak mengembalikan URL audio");
 				return new ResolvedStream(urlLine, Map.of("User-Agent", BROWSER_UA), true);
