@@ -554,6 +554,9 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 				String id = o.has("id") ? o.get("id").getAsString() : "";
 				String title = optStr(o, "title", "");
 				if (id.isEmpty() || title.isEmpty()) continue;
+				// Skip SoundCloud Go+ 30-second preview-only tracks ("SNIP" policy)
+				String policy = optStr(o, "policy", "");
+				if ("SNIP".equalsIgnoreCase(policy) || "BLOCK".equalsIgnoreCase(policy)) continue;
 				String artist = (o.has("user") && o.get("user").isJsonObject())
 						? optStr(o.getAsJsonObject("user"), "username", "SoundCloud") : "SoundCloud";
 				String thumb = optStr(o, "artwork_url", null);
@@ -566,10 +569,14 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 						for (JsonElement tr : media.getAsJsonArray("transcodings")) {
 							if (!tr.isJsonObject()) continue;
 							JsonObject to = tr.getAsJsonObject();
+							if (to.has("snipped") && !to.get("snipped").isJsonNull() && to.get("snipped").getAsBoolean()) {
+								continue;
+							}
 							String fmt = (to.has("format") && to.get("format").isJsonObject())
 									? optStr(to.getAsJsonObject("format"), "protocol", "") : "";
 							String u = optStr(to, "url", "");
-							if (!u.isEmpty() && (transcodeUrl == null || "progressive".equals(fmt))) {
+							if (u.isEmpty() || u.contains("/preview/")) continue;
+							if (transcodeUrl == null || "progressive".equals(fmt)) {
 								transcodeUrl = u + "?client_id=" + cid;
 								if ("progressive".equals(fmt)) break;
 							}
@@ -873,8 +880,13 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 		try {
 			String safe = trackId.replaceAll("[^a-zA-Z0-9_-]", "_");
 			Path p = DISK_CACHE_DIR.resolve(safe + ".media");
-			if (Files.isRegularFile(p) && Files.size(p) > 16_384L) {
-				return p;
+			// Ignore/remove corrupted or 30s preview clips (< 700 KB)
+			if (Files.isRegularFile(p)) {
+				long sz = Files.size(p);
+				if (sz > 700_000L) {
+					return p;
+				}
+				Files.deleteIfExists(p);
 			}
 		} catch (Exception ignored) {
 		}
@@ -908,7 +920,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 					try (InputStream in = resp.body()) {
 						Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
 					}
-					if (Files.size(tmp) > 16_384L) {
+					if (Files.size(tmp) > 700_000L) {
 						try {
 							Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
 						} catch (Exception e) {
