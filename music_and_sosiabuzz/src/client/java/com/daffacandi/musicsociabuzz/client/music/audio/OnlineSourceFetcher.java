@@ -1,0 +1,919 @@
+package com.daffacandi.musicsociabuzz.client.music.audio;
+
+import com.daffacandi.musicsociabuzz.client.music.audio.MusicSourceProvider.ProviderStatus;
+import com.daffacandi.musicsociabuzz.client.music.audio.MusicSourceProvider.ResolvedStream;
+import com.daffacandi.musicsociabuzz.client.music.audio.MusicSourceProvider.TrackCandidate;
+import com.daffacandi.musicsociabuzz.client.music.core.MusicConfig;
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import net.fabricmc.loader.api.FabricLoader;
+import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import javax.crypto.Cipher;
+import javax.crypto.spec.SecretKeySpec;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+/**
+ * Multi-Provider Orchestrator with progressive search, smart interleaving,
+ * 2-thread background pre-resolve cache (15 min TTL), and explicit [ClarityMusic] logging.
+ */
+public final class OnlineSourceFetcher implements AutoCloseable {
+	private static final Logger LOGGER = LoggerFactory.getLogger("ClarityMusic");
+	private static final Gson GSON = new Gson();
+	private static final String BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+	private static final Pattern SC_CLIENT_ID_PATTERN = Pattern.compile("client_id=([a-zA-Z0-9]{20,40})");
+	private static final Pattern SC_SCRIPT_PATTERN = Pattern.compile("https://a-v2\\.sndcdn\\.com/assets/[^\"']+\\.js");
+	private static final long STREAM_TTL_MS = 15L * 60L * 1000L;
+
+	private final HttpClient http = HttpClient.newBuilder()
+			.version(HttpClient.Version.HTTP_2)
+			.connectTimeout(Duration.ofMillis(3500))
+			.followRedirects(HttpClient.Redirect.NORMAL)
+			.build();
+	private final ExecutorService searchPool = Executors.newCachedThreadPool(r -> {
+		Thread t = new Thread(r, "ClarityMusic-Search");
+		t.setDaemon(true);
+		return t;
+	});
+	private final ExecutorService preResolvePool = Executors.newFixedThreadPool(2, r -> {
+		Thread t = new Thread(r, "ClarityMusic-PreResolve");
+		t.setDaemon(true);
+		return t;
+	});
+
+	private final List<MusicSourceProvider> providers;
+	private final Map<String, MusicSourceProvider> providerById = new LinkedHashMap<>();
+	private final Map<String, ProviderInfo> providerInfos = new ConcurrentHashMap<>();
+	private final Map<String, CachedStream> resolvedCache = new ConcurrentHashMap<>();
+	private final Set<Process> activeYtDlp = Collections.newSetFromMap(new ConcurrentHashMap<>());
+	private final AtomicLong activeSearchId = new AtomicLong(0L);
+	private final AtomicLong preResolveSeq = new AtomicLong(0L);
+	private final Object ytDlpLock = new Object();
+
+	@Nullable
+	private volatile String cachedScClientId;
+	@Nullable
+	private volatile String cachedBuvid3;
+	@Nullable
+	private volatile Path cachedYtDlpBin;
+
+	public record ProviderInfo(ProviderStatus status, int count, @Nullable String error) {
+		public static final ProviderInfo IDLE = new ProviderInfo(ProviderStatus.IDLE, 0, null);
+	}
+
+	private record CachedStream(ResolvedStream stream, long expiresAtMs) {
+	}
+
+	public OnlineSourceFetcher() {
+		this.providers = List.of(
+				new JioSaavnProvider(),
+				new SoundCloudProvider(),
+				new YouTubeMusicProvider(),
+				new AudiusProvider(),
+				new BilibiliProvider()
+		);
+		for (MusicSourceProvider p : providers) {
+			providerById.put(p.id(), p);
+			providerInfos.put(p.id(), ProviderInfo.IDLE);
+		}
+		Runtime.getRuntime().addShutdownHook(new Thread(this::destroyActiveProcesses, "ClarityMusic-Shutdown"));
+	}
+
+	public List<MusicSourceProvider> providers() {
+		return providers;
+	}
+
+	public ProviderStatus statusOf(String providerId) {
+		return infoOf(providerId).status();
+	}
+
+	public ProviderInfo infoOf(String providerId) {
+		return providerInfos.getOrDefault(providerId, ProviderInfo.IDLE);
+	}
+
+	public long nextSearchId() {
+		preResolveSeq.incrementAndGet();
+		return activeSearchId.incrementAndGet();
+	}
+
+	public long currentSearchId() {
+		return activeSearchId.get();
+	}
+
+	public void searchProgressive(
+			String query,
+			long searchId,
+			Consumer<List<TrackCandidate>> onPartialResult,
+			Runnable onAllDone
+	) {
+		String q = query == null ? "" : query.trim();
+		if (q.isEmpty()) {
+			onAllDone.run();
+			return;
+		}
+		final Map<String, List<TrackCandidate>> buckets = new ConcurrentHashMap<>();
+		final AtomicInteger remaining = new AtomicInteger(providers.size());
+		final Object mergeLock = new Object();
+
+		for (MusicSourceProvider p : providers) {
+			providerInfos.put(p.id(), new ProviderInfo(ProviderStatus.LOADING, 0, null));
+			long timeoutMs = "yt".equals(p.id()) ? 5000L : 4200L;
+			CompletableFuture.supplyAsync(() -> {
+				long t0 = System.currentTimeMillis();
+				try {
+					List<TrackCandidate> res = p.search(q, 15);
+					long ms = System.currentTimeMillis() - t0;
+					LOGGER.info("[ClaritySearch][{}] status=200 count={} time={}ms", p.badgeCode(), res.size(), ms);
+					providerInfos.put(p.id(), new ProviderInfo(ProviderStatus.OK, res.size(), null));
+					return res;
+				} catch (Exception e) {
+					long ms = System.currentTimeMillis() - t0;
+					String reason = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+					LOGGER.error("[ClaritySearch][{}] status=ERR count=0 time={}ms reason={}", p.badgeCode(), ms, reason);
+					providerInfos.put(p.id(), new ProviderInfo(ProviderStatus.ERROR, 0, reason));
+					return List.<TrackCandidate>of();
+				}
+			}, searchPool).orTimeout(timeoutMs, TimeUnit.MILLISECONDS).whenComplete((res, err) -> {
+				if (err != null) {
+					LOGGER.error("[ClaritySearch][{}] status=TIMEOUT count=0 reason={}", p.badgeCode(), err.getMessage());
+					providerInfos.put(p.id(), new ProviderInfo(ProviderStatus.ERROR, 0, "Timeout"));
+				}
+				if (searchId != activeSearchId.get()) {
+					return;
+				}
+				if (res != null && !res.isEmpty()) {
+					buckets.put(p.id(), res);
+					List<TrackCandidate> merged;
+					synchronized (mergeLock) {
+						merged = interleaveBuckets(buckets, 35);
+					}
+					if (searchId == activeSearchId.get()) {
+						onPartialResult.accept(merged);
+					}
+				}
+				if (remaining.decrementAndGet() <= 0 && searchId == activeSearchId.get()) {
+					onAllDone.run();
+				}
+			});
+		}
+	}
+
+	public void loadTrendingProgressive(long searchId, Consumer<List<TrackCandidate>> onPartialResult, Runnable onDone) {
+		final Map<String, List<TrackCandidate>> buckets = new ConcurrentHashMap<>();
+		final AtomicInteger remaining = new AtomicInteger(2);
+		final Object mergeLock = new Object();
+
+		for (String pid : new String[] { "au", "js" }) {
+			MusicSourceProvider p = providerById.get(pid);
+			if (p == null) continue;
+			providerInfos.put(p.id(), new ProviderInfo(ProviderStatus.LOADING, 0, null));
+			CompletableFuture.supplyAsync(() -> {
+				long t0 = System.currentTimeMillis();
+				try {
+					List<TrackCandidate> res = "au".equals(pid) ? ((AudiusProvider) p).trending(15) : p.search("top hits", 15);
+					LOGGER.info("[ClaritySearch][{}] trending count={} time={}ms", p.badgeCode(), res.size(), System.currentTimeMillis() - t0);
+					providerInfos.put(p.id(), new ProviderInfo(ProviderStatus.OK, res.size(), null));
+					return res;
+				} catch (Exception e) {
+					String reason = e.getMessage() != null ? e.getMessage() : "Error";
+					LOGGER.error("[ClaritySearch][{}] trending failed: {}", p.badgeCode(), reason);
+					providerInfos.put(p.id(), new ProviderInfo(ProviderStatus.ERROR, 0, reason));
+					return List.<TrackCandidate>of();
+				}
+			}, searchPool).orTimeout(4200L, TimeUnit.MILLISECONDS).whenComplete((res, err) -> {
+				if (searchId != activeSearchId.get()) return;
+				if (res != null && !res.isEmpty()) {
+					buckets.put(p.id(), res);
+					List<TrackCandidate> merged;
+					synchronized (mergeLock) {
+						merged = interleaveBuckets(buckets, 30);
+					}
+					if (searchId == activeSearchId.get()) {
+						onPartialResult.accept(merged);
+					}
+				}
+				if (remaining.decrementAndGet() <= 0 && searchId == activeSearchId.get()) {
+					onDone.run();
+				}
+			});
+		}
+	}
+
+	public void preResolveTop(List<TrackCandidate> list) {
+		if (list == null || list.isEmpty()) return;
+		final long seq = preResolveSeq.incrementAndGet();
+		int limit = Math.min(2, list.size());
+		for (int i = 0; i < limit; i++) {
+			final TrackCandidate c = list.get(i);
+			String key = c.badgeCode() + ":" + c.id();
+			if (getCachedStream(key) != null) continue;
+			preResolvePool.execute(() -> {
+				if (seq != preResolveSeq.get()) return;
+				try {
+					resolveStream(c);
+				} catch (Exception e) {
+					LOGGER.debug("[ClarityMusic][{}] Pre-resolve skipped for {}: {}", c.badgeCode(), c.id(), e.getMessage());
+				}
+			});
+		}
+	}
+
+	@Nullable
+	public ResolvedStream resolveStream(TrackCandidate track) throws Exception {
+		String cacheKey = track.badgeCode() + ":" + track.id();
+		ResolvedStream hit = getCachedStream(cacheKey);
+		if (hit != null) {
+			return hit;
+		}
+		MusicSourceProvider p = providerById.get(track.providerId());
+		if (p == null) {
+			throw new IllegalStateException("Unknown provider: " + track.providerId());
+		}
+		long t0 = System.currentTimeMillis();
+		ResolvedStream resolved = p.resolvePlayableStream(track);
+		LOGGER.info("[ClarityMusic][{}] Resolved stream for {} in {} ms", p.badgeCode(), track.id(), System.currentTimeMillis() - t0);
+		if (resolved != null && resolved.url() != null && !resolved.url().isBlank()) {
+			resolvedCache.put(cacheKey, new CachedStream(resolved, System.currentTimeMillis() + STREAM_TTL_MS));
+		}
+		return resolved;
+	}
+
+	public List<TrackCandidate> searchSingle(String providerId, String query) throws Exception {
+		MusicSourceProvider p = providerById.get(providerId);
+		return p != null ? p.search(query, 5) : List.of();
+	}
+
+	@Nullable
+	private ResolvedStream getCachedStream(String key) {
+		CachedStream entry = resolvedCache.get(key);
+		if (entry != null && System.currentTimeMillis() < entry.expiresAtMs()) {
+			return entry.stream();
+		}
+		return null;
+	}
+
+	private static List<TrackCandidate> interleaveBuckets(Map<String, List<TrackCandidate>> buckets, int limit) {
+		String[] order = { "js", "sc", "yt", "au", "bl" };
+		Map<String, TrackCandidate> out = new LinkedHashMap<>();
+		Set<String> seenMeta = new LinkedHashSet<>();
+		int maxLen = 0;
+		for (List<TrackCandidate> l : buckets.values()) {
+			if (l.size() > maxLen) maxLen = l.size();
+		}
+		for (int i = 0; i < maxLen && out.size() < limit; i++) {
+			for (String pid : order) {
+				List<TrackCandidate> l = buckets.get(pid);
+				if (l == null || i >= l.size() || out.size() >= limit) continue;
+				TrackCandidate c = l.get(i);
+				String key = c.badgeCode() + ":" + c.id();
+				String meta = c.title().toLowerCase(Locale.ROOT).trim() + "|" + c.artist().toLowerCase(Locale.ROOT).trim();
+				if (!out.containsKey(key) && seenMeta.add(meta)) {
+					out.put(key, c);
+				}
+			}
+		}
+		return List.copyOf(out.values());
+	}
+
+	// ==================== 1. AudiusProvider ([AU]) ====================
+	private final class AudiusProvider implements MusicSourceProvider {
+		private final String[] hosts = {
+				"https://discoveryprovider.audius.co/v1",
+				"https://discoveryprovider2.audius.co/v1",
+				"https://discoveryprovider3.audius.co/v1"
+		};
+
+		@Override public String id() { return "au"; }
+		@Override public String badgeCode() { return "AU"; }
+		@Override public int badgeColor() { return 0xFFA855F7; }
+
+		List<TrackCandidate> trending(int limit) throws Exception {
+			return fetch("/tracks/trending?limit=" + limit + "&app_name=ClarityMod");
+		}
+
+		@Override
+		public List<TrackCandidate> search(String query, int limit) throws Exception {
+			return fetch("/tracks/search?query=" + URLEncoder.encode(query, StandardCharsets.UTF_8) + "&limit=" + limit + "&app_name=ClarityMod");
+		}
+
+		private List<TrackCandidate> fetch(String path) throws Exception {
+			Exception lastEx = null;
+			for (String host : hosts) {
+				try {
+					String body = httpGet(host + path, null, 3000);
+					JsonObject root = GSON.fromJson(body, JsonObject.class);
+					if (root == null || !root.has("data") || !root.get("data").isJsonArray()) {
+						continue;
+					}
+					List<TrackCandidate> out = new ArrayList<>();
+					for (JsonElement el : root.getAsJsonArray("data")) {
+						if (!el.isJsonObject()) continue;
+						JsonObject o = el.getAsJsonObject();
+						String id = optStr(o, "id", "");
+						String title = optStr(o, "title", "");
+						if (id.isEmpty() || title.isEmpty()) continue;
+						String artist = (o.has("user") && o.get("user").isJsonObject())
+								? optStr(o.getAsJsonObject("user"), "name", "Audius") : "Audius";
+						String artUrl = null;
+						if (o.has("artwork") && o.get("artwork").isJsonObject()) {
+							JsonObject art = o.getAsJsonObject("artwork");
+							artUrl = optStr(art, "480x480", optStr(art, "150x150", null));
+						}
+						long durMs = o.has("duration") && !o.get("duration").isJsonNull()
+								? Math.round(o.get("duration").getAsDouble() * 1000.0) : 0L;
+						out.add(new TrackCandidate(id, id(), badgeCode(), badgeColor(), title, artist,
+								host + "/tracks/" + id + "/stream?app_name=ClarityMod", artUrl, durMs));
+					}
+					return out;
+				} catch (Exception e) {
+					lastEx = e;
+				}
+			}
+			if (lastEx != null) throw lastEx;
+			return List.of();
+		}
+
+		@Override
+		public ResolvedStream resolvePlayableStream(TrackCandidate track) {
+			return new ResolvedStream(track.pageOrStreamUrl(), Map.of("User-Agent", BROWSER_UA), true);
+		}
+	}
+
+	// ==================== 2. JioSaavnProvider ([JS]) ====================
+	private final class JioSaavnProvider implements MusicSourceProvider {
+		@Override public String id() { return "js"; }
+		@Override public String badgeCode() { return "JS"; }
+		@Override public int badgeColor() { return 0xFF2BC5B4; }
+
+		@Override
+		public List<TrackCandidate> search(String query, int limit) throws Exception {
+			String enc = URLEncoder.encode(query, StandardCharsets.UTF_8);
+			String url = "https://www.jiosaavn.com/api.php?__call=search.getResults&_format=json&_marker=0&api_version=4&ctx=web6dot0&n="
+					+ Math.max(10, Math.min(20, limit)) + "&q=" + enc;
+			String body = httpGet(url, "https://www.jiosaavn.com/", 4000);
+			JsonObject root = GSON.fromJson(body, JsonObject.class);
+			if (root == null) throw new IllegalStateException("Invalid JSON");
+			if (!root.has("results") || !root.get("results").isJsonArray()) {
+				return List.of(); // HTTP 200 OK with 0 results is valid
+			}
+			List<TrackCandidate> out = new ArrayList<>();
+			for (JsonElement el : root.getAsJsonArray("results")) {
+				if (!el.isJsonObject()) continue;
+				JsonObject o = el.getAsJsonObject();
+				String id = optStr(o, "id", "");
+				String title = decodeHtml(optStr(o, "title", optStr(o, "song", "")));
+				if (id.isEmpty() || title.isEmpty()) continue;
+
+				JsonObject more = (o.has("more_info") && o.get("more_info").isJsonObject())
+						? o.getAsJsonObject("more_info") : o;
+				String encUrl = optStr(more, "encrypted_media_url", optStr(o, "encrypted_media_url", ""));
+				String streamUrl = decryptJioSaavnUrl(encUrl);
+				if (streamUrl == null || streamUrl.isBlank()) continue;
+
+				String artist = "JioSaavn";
+				if (more.has("artistMap") && more.get("artistMap").isJsonObject()) {
+					JsonObject am = more.getAsJsonObject("artistMap");
+					if (am.has("primary_artists") && am.get("primary_artists").isJsonArray()
+							&& !am.getAsJsonArray("primary_artists").isEmpty()) {
+						artist = optStr(am.getAsJsonArray("primary_artists").get(0).getAsJsonObject(), "name", "JioSaavn");
+					}
+				} else if (o.has("subtitle")) {
+					artist = optStr(o, "subtitle", "JioSaavn");
+				}
+				String thumb = optStr(o, "image", "").replace("150x150", "500x500");
+				long durMs = 0L;
+				String durStr = optStr(more, "duration", optStr(o, "duration", "0"));
+				try {
+					durMs = Math.round(Double.parseDouble(durStr) * 1000.0);
+				} catch (NumberFormatException ignored) {
+				}
+				out.add(new TrackCandidate(id, id(), badgeCode(), badgeColor(), title, decodeHtml(artist), streamUrl, thumb, durMs));
+			}
+			return out;
+		}
+
+		@Nullable
+		private static String decryptJioSaavnUrl(String encryptedBase64) {
+			if (encryptedBase64 == null || encryptedBase64.isBlank()) return null;
+			try {
+				byte[] keyBytes = "38346591".getBytes(StandardCharsets.UTF_8);
+				Cipher cipher = Cipher.getInstance("DES/ECB/PKCS5Padding");
+				cipher.init(Cipher.DECRYPT_MODE, new SecretKeySpec(keyBytes, "DES"));
+				byte[] dec = cipher.doFinal(Base64.getDecoder().decode(encryptedBase64.trim()));
+				String raw = new String(dec, StandardCharsets.UTF_8);
+				return raw.replace("_96.mp4", "_320.mp4");
+			} catch (Exception e) {
+				return null;
+			}
+		}
+
+		@Override
+		public ResolvedStream resolvePlayableStream(TrackCandidate track) {
+			return new ResolvedStream(track.pageOrStreamUrl(), Map.of("User-Agent", BROWSER_UA), true);
+		}
+	}
+
+	// ==================== 3. SoundCloudProvider ([SC]) ====================
+	private final class SoundCloudProvider implements MusicSourceProvider {
+		@Override public String id() { return "sc"; }
+		@Override public String badgeCode() { return "SC"; }
+		@Override public int badgeColor() { return 0xFFFF6B00; }
+
+		@Override
+		public List<TrackCandidate> search(String query, int limit) throws Exception {
+			String cid = ensureSoundCloudClientId(false);
+			if (cid == null) throw new IllegalStateException("SoundCloud client_id unavailable");
+			String url = "https://api-v2.soundcloud.com/search/tracks?q="
+					+ URLEncoder.encode(query, StandardCharsets.UTF_8)
+					+ "&client_id=" + cid + "&limit=" + limit;
+			HttpResponse<String> resp = httpSend(url, null, 3800);
+			if (resp.statusCode() == 401 || resp.statusCode() == 403) {
+				cid = ensureSoundCloudClientId(true);
+				if (cid == null) throw new IllegalStateException("HTTP " + resp.statusCode());
+				url = "https://api-v2.soundcloud.com/search/tracks?q="
+						+ URLEncoder.encode(query, StandardCharsets.UTF_8)
+						+ "&client_id=" + cid + "&limit=" + limit;
+				resp = httpSend(url, null, 3800);
+			}
+			if (resp.statusCode() < 200 || resp.statusCode() >= 300) {
+				throw new IllegalStateException("HTTP " + resp.statusCode());
+			}
+			JsonObject root = GSON.fromJson(resp.body(), JsonObject.class);
+			if (root == null || !root.has("collection") || !root.get("collection").isJsonArray()) return List.of();
+			List<TrackCandidate> out = new ArrayList<>();
+			for (JsonElement el : root.getAsJsonArray("collection")) {
+				if (!el.isJsonObject()) continue;
+				JsonObject o = el.getAsJsonObject();
+				String id = o.has("id") ? o.get("id").getAsString() : "";
+				String title = optStr(o, "title", "");
+				if (id.isEmpty() || title.isEmpty()) continue;
+				String artist = (o.has("user") && o.get("user").isJsonObject())
+						? optStr(o.getAsJsonObject("user"), "username", "SoundCloud") : "SoundCloud";
+				String thumb = optStr(o, "artwork_url", null);
+				if (thumb != null) thumb = thumb.replace("-large.", "-t300x300.");
+				long durMs = o.has("duration") && !o.get("duration").isJsonNull() ? o.get("duration").getAsLong() : 0L;
+				String transcodeUrl = null;
+				if (o.has("media") && o.get("media").isJsonObject()) {
+					JsonObject media = o.getAsJsonObject("media");
+					if (media.has("transcodings") && media.get("transcodings").isJsonArray()) {
+						for (JsonElement tr : media.getAsJsonArray("transcodings")) {
+							if (!tr.isJsonObject()) continue;
+							JsonObject to = tr.getAsJsonObject();
+							String fmt = (to.has("format") && to.get("format").isJsonObject())
+									? optStr(to.getAsJsonObject("format"), "protocol", "") : "";
+							String u = optStr(to, "url", "");
+							if (!u.isEmpty() && (transcodeUrl == null || "progressive".equals(fmt))) {
+								transcodeUrl = u + "?client_id=" + cid;
+								if ("progressive".equals(fmt)) break;
+							}
+						}
+					}
+				}
+				if (transcodeUrl != null) {
+					out.add(new TrackCandidate(id, id(), badgeCode(), badgeColor(), title, artist, transcodeUrl, thumb, durMs));
+				}
+			}
+			return out;
+		}
+
+		@Override
+		public ResolvedStream resolvePlayableStream(TrackCandidate track) throws Exception {
+			String body = httpGet(track.pageOrStreamUrl(), null, 3500);
+			JsonObject obj = GSON.fromJson(body, JsonObject.class);
+			if (obj == null || !obj.has("url")) throw new IllegalStateException("SoundCloud stream URL missing");
+			return new ResolvedStream(obj.get("url").getAsString(), Map.of("User-Agent", BROWSER_UA), true);
+		}
+	}
+
+	// ==================== 4. BilibiliProvider ([BL]) ====================
+	private final class BilibiliProvider implements MusicSourceProvider {
+		@Override public String id() { return "bl"; }
+		@Override public String badgeCode() { return "BL"; }
+		@Override public int badgeColor() { return 0xFF00AEEC; }
+
+		@Override
+		public List<TrackCandidate> search(String query, int limit) throws Exception {
+			String buvid3 = ensureBilibiliBuvid3();
+			String url = "https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword="
+					+ URLEncoder.encode(query, StandardCharsets.UTF_8) + "&page=1";
+			String body = httpGetWithCookie(url, "https://www.bilibili.com/", buvid3 != null ? "buvid3=" + buvid3 : null, 3800);
+			JsonObject root = GSON.fromJson(body, JsonObject.class);
+			if (root == null) throw new IllegalStateException("Bilibili invalid JSON");
+			int code = root.has("code") ? root.get("code").getAsInt() : 0;
+			if (code != 0) throw new IllegalStateException("Bilibili code " + code);
+			if (!root.has("data") || !root.get("data").isJsonObject()) return List.of();
+			JsonObject data = root.getAsJsonObject("data");
+			if (!data.has("result") || !data.get("result").isJsonArray()) return List.of();
+			List<TrackCandidate> out = new ArrayList<>();
+			for (JsonElement el : data.getAsJsonArray("result")) {
+				if (!el.isJsonObject() || out.size() >= limit) continue;
+				JsonObject o = el.getAsJsonObject();
+				String bvid = optStr(o, "bvid", "");
+				String title = optStr(o, "title", "").replaceAll("<[^>]+>", "");
+				String artist = optStr(o, "author", "Bilibili");
+				String pic = optStr(o, "pic", "");
+				if (pic.startsWith("//")) pic = "https:" + pic;
+				long durMs = parseDurationMs(optStr(o, "duration", ""));
+				if (!bvid.isEmpty() && !title.isEmpty()) {
+					out.add(new TrackCandidate(bvid, id(), badgeCode(), badgeColor(), decodeHtml(title), artist, bvid, pic, durMs));
+				}
+			}
+			return out;
+		}
+
+		@Override
+		public ResolvedStream resolvePlayableStream(TrackCandidate track) throws Exception {
+			String buvid3 = ensureBilibiliBuvid3();
+			String cookie = buvid3 != null ? "buvid3=" + buvid3 : null;
+			String bvid = track.pageOrStreamUrl();
+			String infoJson = httpGetWithCookie("https://api.bilibili.com/x/web-interface/view?bvid=" + bvid, "https://www.bilibili.com/", cookie, 3500);
+			JsonObject info = GSON.fromJson(infoJson, JsonObject.class);
+			long cid = info.getAsJsonObject("data").get("cid").getAsLong();
+			String playJson = httpGetWithCookie("https://api.bilibili.com/x/player/playurl?bvid=" + bvid + "&cid=" + cid + "&fnval=16", "https://www.bilibili.com/", cookie, 3500);
+			JsonObject play = GSON.fromJson(playJson, JsonObject.class);
+			String audioUrl = play.getAsJsonObject("data").getAsJsonObject("dash").getAsJsonArray("audio")
+					.get(0).getAsJsonObject().get("baseUrl").getAsString();
+			Map<String, String> hdrs = new LinkedHashMap<>();
+			hdrs.put("User-Agent", BROWSER_UA);
+			hdrs.put("Referer", "https://www.bilibili.com/");
+			if (cookie != null) hdrs.put("Cookie", cookie);
+			return new ResolvedStream(audioUrl, Map.copyOf(hdrs), true);
+		}
+	}
+
+	// ==================== 5. YouTubeMusicProvider ([YT]) ====================
+	private final class YouTubeMusicProvider implements MusicSourceProvider {
+		@Override public String id() { return "yt"; }
+		@Override public String badgeCode() { return "YT"; }
+		@Override public int badgeColor() { return 0xFFFF4D4D; }
+
+		@Override
+		public List<TrackCandidate> search(String query, int limit) throws Exception {
+			JsonObject client = new JsonObject();
+			client.addProperty("clientName", "WEB");
+			client.addProperty("clientVersion", "2.20241201.00.00");
+			client.addProperty("hl", "id");
+			client.addProperty("gl", "ID");
+			JsonObject context = new JsonObject();
+			context.add("client", client);
+			JsonObject payload = new JsonObject();
+			payload.add("context", context);
+			payload.addProperty("query", query);
+
+			HttpRequest req = HttpRequest.newBuilder(URI.create("https://www.youtube.com/youtubei/v1/search?prettyPrint=false"))
+					.timeout(Duration.ofSeconds(4))
+					.header("Content-Type", "application/json; charset=UTF-8")
+					.header("User-Agent", BROWSER_UA)
+					.POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(payload), StandardCharsets.UTF_8))
+					.build();
+			HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+			if (resp.statusCode() != 200) {
+				throw new IllegalStateException("YouTube InnerTube HTTP " + resp.statusCode());
+			}
+			JsonObject root = GSON.fromJson(resp.body(), JsonObject.class);
+			List<TrackCandidate> out = new ArrayList<>(limit);
+			Set<String> seen = new LinkedHashSet<>();
+			collectYtRenderers(root, out, seen, limit);
+			return out;
+		}
+
+		@Override
+		public ResolvedStream resolvePlayableStream(TrackCandidate track) throws Exception {
+			Path bin = ensureYtDlpBinary();
+			if (bin == null) throw new IllegalStateException("yt-dlp tidak tersedia");
+			destroyActiveProcesses();
+			Process proc = null;
+			try {
+				proc = new ProcessBuilder(
+						bin.toAbsolutePath().toString(),
+						"--no-playlist", "--no-warnings", "--no-check-certificates",
+						"--socket-timeout", "8",
+						"--extractor-args", "youtube:player_client=android_vr,ios",
+						"-f", "bestaudio[ext=m4a]/bestaudio",
+						"--dump-json", track.pageOrStreamUrl()
+				).start();
+				activeYtDlp.add(proc);
+				String jsonLine = null;
+				try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+					String line;
+					while ((line = br.readLine()) != null) {
+						if (line.startsWith("{")) {
+							jsonLine = line;
+							break;
+						}
+					}
+				}
+				if (!proc.waitFor(12, TimeUnit.SECONDS)) {
+					proc.destroyForcibly();
+					throw new IllegalStateException("Timeout yt-dlp (>12s)");
+				}
+				if (jsonLine == null) throw new IllegalStateException("yt-dlp tidak mengembalikan stream JSON");
+				JsonObject obj = GSON.fromJson(jsonLine, JsonObject.class);
+				String url = obj.get("url").getAsString();
+				Map<String, String> hdrs = new LinkedHashMap<>();
+				if (obj.has("http_headers") && obj.get("http_headers").isJsonObject()) {
+					JsonObject jo = obj.getAsJsonObject("http_headers");
+					for (String k : new String[] { "User-Agent", "Referer", "Origin" }) {
+						if (jo.has(k) && !jo.get(k).isJsonNull()) {
+							hdrs.put(k, jo.get(k).getAsString());
+						}
+					}
+				}
+				hdrs.putIfAbsent("User-Agent", BROWSER_UA);
+				return new ResolvedStream(url, Map.copyOf(hdrs), true);
+			} finally {
+				if (proc != null) {
+					activeYtDlp.remove(proc);
+					if (proc.isAlive()) proc.destroyForcibly();
+				}
+			}
+		}
+
+		private void collectYtRenderers(JsonElement el, List<TrackCandidate> out, Set<String> seen, int limit) {
+			if (el == null || out.size() >= limit) return;
+			if (el.isJsonObject()) {
+				JsonObject obj = el.getAsJsonObject();
+				if (obj.has("videoRenderer") && obj.get("videoRenderer").isJsonObject()) {
+					JsonObject vr = obj.getAsJsonObject("videoRenderer");
+					if (vr.has("videoId")) {
+						String id = vr.get("videoId").getAsString();
+						String title = extractYtText(vr.get("title"));
+						String artist = extractYtText(vr.get("ownerText"));
+						if (artist.isEmpty()) artist = extractYtText(vr.get("longBylineText"));
+						if (artist.isEmpty()) artist = "YouTube";
+						long durMs = parseDurationMs(extractYtText(vr.get("lengthText")));
+						if (!title.isEmpty() && seen.add(id)) {
+							out.add(new TrackCandidate(id, id(), badgeCode(), badgeColor(), title, artist,
+									"https://www.youtube.com/watch?v=" + id,
+									"https://i.ytimg.com/vi/" + id + "/mqdefault.jpg", durMs));
+						}
+					}
+				}
+				for (var e : obj.entrySet()) {
+					collectYtRenderers(e.getValue(), out, seen, limit);
+					if (out.size() >= limit) return;
+				}
+			} else if (el.isJsonArray()) {
+				for (JsonElement child : el.getAsJsonArray()) {
+					collectYtRenderers(child, out, seen, limit);
+					if (out.size() >= limit) return;
+				}
+			}
+		}
+	}
+
+	@Nullable
+	private String ensureSoundCloudClientId(boolean forceRefresh) {
+		if (!forceRefresh) {
+			if (cachedScClientId != null && !cachedScClientId.isBlank()) return cachedScClientId;
+			String cfgId = MusicConfig.get().scClientId;
+			if (cfgId != null && !cfgId.isBlank()) {
+				cachedScClientId = cfgId;
+				return cfgId;
+			}
+		}
+		try {
+			String html = httpGet("https://soundcloud.com", null, 3800);
+			Matcher sm = SC_SCRIPT_PATTERN.matcher(html);
+			List<String> scripts = new ArrayList<>();
+			while (sm.find()) scripts.add(sm.group());
+			for (int i = scripts.size() - 1; i >= Math.max(0, scripts.size() - 5); i--) {
+				String js = httpGet(scripts.get(i), null, 3800);
+				Matcher cm = SC_CLIENT_ID_PATTERN.matcher(js);
+				if (cm.find()) {
+					cachedScClientId = cm.group(1);
+					MusicConfig cfg = MusicConfig.get();
+					cfg.scClientId = cachedScClientId;
+					cfg.save();
+					return cachedScClientId;
+				}
+			}
+		} catch (Exception e) {
+			LOGGER.error("[ClaritySearch][SC] Failed to discover client_id: {}", e.getMessage());
+		}
+		return null;
+	}
+
+	@Nullable
+	private String ensureBilibiliBuvid3() {
+		if (cachedBuvid3 != null) return cachedBuvid3;
+		try {
+			String spiJson = httpGet("https://api.bilibili.com/x/frontend/finger/spi", "https://www.bilibili.com/", 3500);
+			JsonObject root = GSON.fromJson(spiJson, JsonObject.class);
+			if (root != null && root.has("data") && root.get("data").isJsonObject()) {
+				String b3 = optStr(root.getAsJsonObject("data"), "b_3", "");
+				if (!b3.isEmpty()) {
+					cachedBuvid3 = b3;
+					return b3;
+				}
+			}
+		} catch (Exception e) {
+			LOGGER.error("[ClaritySearch][BL] Failed to fetch buvid3: {}", e.getMessage());
+		}
+		return null;
+	}
+
+	private HttpResponse<String> httpSend(String url, @Nullable String referer, int timeoutMs) throws Exception {
+		HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
+				.timeout(Duration.ofMillis(timeoutMs))
+				.header("User-Agent", BROWSER_UA)
+				.header("Accept", "application/json, */*")
+				.GET();
+		if (referer != null) b.header("Referer", referer);
+		return http.send(b.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+	}
+
+	private String httpGetWithCookie(String url, @Nullable String referer, @Nullable String cookie, int timeoutMs) throws Exception {
+		HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
+				.timeout(Duration.ofMillis(timeoutMs))
+				.header("User-Agent", BROWSER_UA)
+				.header("Accept", "application/json, */*")
+				.GET();
+		if (referer != null) b.header("Referer", referer);
+		if (cookie != null) b.header("Cookie", cookie);
+		HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		if (r.statusCode() < 200 || r.statusCode() >= 300) {
+			throw new IllegalStateException("HTTP " + r.statusCode());
+		}
+		return r.body();
+	}
+
+	@Nullable
+	private Path ensureYtDlpBinary() {
+		if (cachedYtDlpBin != null && Files.isRegularFile(cachedYtDlpBin)) return cachedYtDlpBin;
+		synchronized (ytDlpLock) {
+			if (cachedYtDlpBin != null && Files.isRegularFile(cachedYtDlpBin)) return cachedYtDlpBin;
+			boolean isWin = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+			Path binDir = FabricLoader.getInstance().getConfigDir().resolve("music_and_sosiabuzz").resolve("bin");
+			if (isWin) {
+				Path dir = binDir.resolve("yt-dlp");
+				Path exe = dir.resolve("yt-dlp.exe");
+				if (Files.isRegularFile(exe)) {
+					cachedYtDlpBin = exe;
+					return exe;
+				}
+				try {
+					Files.createDirectories(dir);
+					Path zipTmp = binDir.resolve("yt-dlp_win.zip.tmp");
+					HttpRequest req = HttpRequest.newBuilder(URI.create("https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_win.zip"))
+							.timeout(Duration.ofSeconds(60)).GET().build();
+					HttpResponse<InputStream> resp = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
+					if (resp.statusCode() == 200) {
+						try (InputStream in = resp.body()) {
+							Files.copy(in, zipTmp, StandardCopyOption.REPLACE_EXISTING);
+						}
+						try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(zipTmp))) {
+							ZipEntry e;
+							while ((e = zis.getNextEntry()) != null) {
+								Path out = dir.resolve(e.getName()).normalize();
+								if (!out.startsWith(dir)) continue;
+								if (e.isDirectory()) Files.createDirectories(out);
+								else {
+									Files.createDirectories(out.getParent());
+									Files.copy(zis, out, StandardCopyOption.REPLACE_EXISTING);
+								}
+								zis.closeEntry();
+							}
+						}
+						Files.deleteIfExists(zipTmp);
+						if (Files.isRegularFile(exe)) {
+							cachedYtDlpBin = exe;
+							return exe;
+						}
+					}
+				} catch (Exception e) {
+					LOGGER.error("[ClarityMusic][YT] Failed to download/extract yt-dlp_win.zip: {}", e.getMessage());
+				}
+				return null;
+			}
+			Path bin = binDir.resolve("yt-dlp");
+			if (Files.isRegularFile(bin)) {
+				bin.toFile().setExecutable(true);
+				cachedYtDlpBin = bin;
+				return bin;
+			}
+			return null;
+		}
+	}
+
+	private String httpGet(String url, @Nullable String referer, int timeoutMs) throws Exception {
+		HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(url))
+				.timeout(Duration.ofMillis(timeoutMs))
+				.header("User-Agent", BROWSER_UA)
+				.header("Accept", "application/json, */*")
+				.GET();
+		if (referer != null) b.header("Referer", referer);
+		HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+		if (r.statusCode() < 200 || r.statusCode() >= 300) {
+			throw new IllegalStateException("HTTP " + r.statusCode() + " from " + url);
+		}
+		return r.body();
+	}
+
+	private static String extractYtText(JsonElement el) {
+		if (el == null || !el.isJsonObject()) return "";
+		JsonObject o = el.getAsJsonObject();
+		if (o.has("simpleText")) return o.get("simpleText").getAsString();
+		if (o.has("runs") && o.get("runs").isJsonArray()) {
+			StringBuilder sb = new StringBuilder();
+			for (JsonElement r : o.getAsJsonArray("runs")) {
+				if (r.isJsonObject() && r.getAsJsonObject().has("text")) {
+					sb.append(r.getAsJsonObject().get("text").getAsString());
+				}
+			}
+			return sb.toString();
+		}
+		return "";
+	}
+
+	@Nullable
+	private static String lastUrlFromArray(@Nullable JsonElement el) {
+		if (el == null || !el.isJsonArray()) return null;
+		JsonArray arr = el.getAsJsonArray();
+		if (arr.isEmpty()) return null;
+		JsonElement last = arr.get(arr.size() - 1);
+		if (!last.isJsonObject()) return null;
+		JsonObject o = last.getAsJsonObject();
+		if (o.has("url")) return o.get("url").getAsString();
+		if (o.has("link")) return o.get("link").getAsString();
+		return null;
+	}
+
+	private static String optStr(JsonObject o, String key, String def) {
+		return (o.has(key) && !o.get(key).isJsonNull()) ? o.get(key).getAsString() : def;
+	}
+
+	private static String decodeHtml(String s) {
+		return s.replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&");
+	}
+
+	private static long parseDurationMs(String text) {
+		if (text == null || text.isBlank()) return 0L;
+		try {
+			long sec = 0L;
+			for (String p : text.trim().split(":")) {
+				sec = sec * 60L + Long.parseLong(p.trim());
+			}
+			return sec * 1000L;
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
+	}
+
+	private void destroyActiveProcesses() {
+		for (Process p : activeYtDlp) {
+			try {
+				if (p.isAlive()) p.destroyForcibly();
+			} catch (Throwable ignored) {
+			}
+		}
+		activeYtDlp.clear();
+	}
+
+	@Override
+	public void close() {
+		activeSearchId.incrementAndGet();
+		preResolveSeq.incrementAndGet();
+		destroyActiveProcesses();
+		resolvedCache.clear();
+		preResolvePool.shutdownNow();
+		searchPool.shutdownNow();
+	}
+}

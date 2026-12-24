@@ -1,0 +1,105 @@
+package com.daffacandi.musicsociabuzz.client.music.audio;
+
+import com.daffacandi.musicsociabuzz.MusicSociaBuzzMod;
+import com.mojang.blaze3d.platform.NativeImage;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.resources.Identifier;
+import org.jetbrains.annotations.Nullable;
+
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Downloads and caches remote song thumbnails (e.g. YouTube i.ytimg.com JPEG)
+ * as Minecraft DynamicTextures, disposing all native textures on close().
+ */
+public final class ThumbnailCache implements AutoCloseable {
+	private final HttpClient http = HttpClient.newBuilder()
+			.connectTimeout(Duration.ofSeconds(4))
+			.build();
+	private final ExecutorService executor = Executors.newFixedThreadPool(2, r -> {
+		Thread t = new Thread(r, "Clarity-Thumb-Loader");
+		t.setDaemon(true);
+		return t;
+	});
+
+	private final Map<String, Identifier> ready = new ConcurrentHashMap<>();
+	private final Map<String, DynamicTexture> textures = new ConcurrentHashMap<>();
+	private final Map<String, Boolean> inFlight = new ConcurrentHashMap<>();
+
+	@Nullable
+	public Identifier getOrRequest(String id, @Nullable String imageUrl) {
+		if (id == null || id.isBlank() || imageUrl == null || imageUrl.isBlank()) {
+			return null;
+		}
+		Identifier cached = ready.get(id);
+		if (cached != null) {
+			return cached;
+		}
+		if (inFlight.putIfAbsent(id, Boolean.TRUE) == null) {
+			executor.submit(() -> fetchAndRegister(id, imageUrl));
+		}
+		return null;
+	}
+
+	private void fetchAndRegister(String id, String imageUrl) {
+		try {
+			HttpRequest req = HttpRequest.newBuilder(URI.create(imageUrl))
+					.timeout(Duration.ofSeconds(6))
+					.GET()
+					.build();
+			HttpResponse<byte[]> resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+			if (resp.statusCode() != 200 || resp.body().length == 0) {
+				return;
+			}
+			BufferedImage buffered = ImageIO.read(new ByteArrayInputStream(resp.body()));
+			if (buffered == null) {
+				return;
+			}
+			ByteArrayOutputStream pngOut = new ByteArrayOutputStream();
+			ImageIO.write(buffered, "png", pngOut);
+			NativeImage nativeImg = NativeImage.read(new ByteArrayInputStream(pngOut.toByteArray()));
+
+			String safeId = id.toLowerCase().replaceAll("[^a-z0-9_\\-]", "_");
+			Identifier texId = MusicSociaBuzzMod.id("music/thumb_" + safeId);
+			Minecraft.getInstance().execute(() -> {
+				try {
+					DynamicTexture dyn = new DynamicTexture(() -> "clarity_thumb_" + safeId, nativeImg);
+					Minecraft.getInstance().getTextureManager().register(texId, dyn);
+					textures.put(id, dyn);
+					ready.put(id, texId);
+				} catch (Throwable t) {
+					nativeImg.close();
+				}
+			});
+		} catch (Throwable ignored) {
+		} finally {
+			inFlight.remove(id);
+		}
+	}
+
+	@Override
+	public void close() {
+		ready.clear();
+		inFlight.clear();
+		executor.shutdownNow();
+		Minecraft.getInstance().execute(() -> {
+			for (DynamicTexture tex : textures.values()) {
+				tex.close();
+			}
+			textures.clear();
+		});
+	}
+}

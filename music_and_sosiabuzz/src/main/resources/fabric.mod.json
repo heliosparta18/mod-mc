@@ -1,0 +1,27 @@
+{
+	"schemaVersion": 1,
+	"id": "music_and_sosiabuzz",
+	"version": "${version}",
+	"name": "Music & SociaBuzz",
+	"description": "Standalone Fabric 1.21.11 music player, karaoke lyrics, live chat, and SociaBuzz Media Share overlay.",
+	"authors": [
+		"Daffa",
+		"Capwag"
+	],
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"main": [
+			"com.daffacandi.musicsociabuzz.MusicSociaBuzzMod"
+		],
+		"client": [
+			"com.daffacandi.musicsociabuzz.client.MusicSociaBuzzClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.17.3",
+		"minecraft": "~1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}
