@@ -158,7 +158,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 			CompletableFuture.supplyAsync(() -> {
 				long t0 = System.currentTimeMillis();
 				try {
-					List<TrackCandidate> res = p.search(q, 15);
+					List<TrackCandidate> res = p.search(q, 25);
 					long ms = System.currentTimeMillis() - t0;
 					LOGGER.info("[ClaritySearch][{}] status=200 count={} time={}ms", p.badgeCode(), res.size(), ms);
 					providerInfos.put(p.id(), new ProviderInfo(ProviderStatus.OK, res.size(), null));
@@ -182,7 +182,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 					buckets.put(p.id(), res);
 					List<TrackCandidate> merged;
 					synchronized (mergeLock) {
-						merged = interleaveBuckets(buckets, 35);
+						merged = interleaveBuckets(buckets, 80);
 					}
 					if (searchId == activeSearchId.get()) {
 						onPartialResult.accept(merged);
@@ -290,7 +290,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 	}
 
 	private static List<TrackCandidate> interleaveBuckets(Map<String, List<TrackCandidate>> buckets, int limit) {
-		String[] order = { "js", "sc", "yt", "au", "bl" };
+		String[] order = { "yt", "js", "sc", "au", "bl" };
 		Map<String, TrackCandidate> out = new LinkedHashMap<>();
 		Set<String> seenMeta = new LinkedHashSet<>();
 		int maxLen = 0;
@@ -586,31 +586,67 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 
 		@Override
 		public List<TrackCandidate> search(String query, int limit) throws Exception {
-			JsonObject client = new JsonObject();
-			client.addProperty("clientName", "WEB");
-			client.addProperty("clientVersion", "2.20241201.00.00");
-			client.addProperty("hl", "id");
-			client.addProperty("gl", "ID");
-			JsonObject context = new JsonObject();
-			context.add("client", client);
-			JsonObject payload = new JsonObject();
-			payload.add("context", context);
-			payload.addProperty("query", query);
-
-			HttpRequest req = HttpRequest.newBuilder(URI.create("https://www.youtube.com/youtubei/v1/search?prettyPrint=false"))
-					.timeout(Duration.ofSeconds(4))
-					.header("Content-Type", "application/json; charset=UTF-8")
-					.header("User-Agent", BROWSER_UA)
-					.POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(payload), StandardCharsets.UTF_8))
-					.build();
-			HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-			if (resp.statusCode() != 200) {
-				throw new IllegalStateException("YouTube InnerTube HTTP " + resp.statusCode());
-			}
-			JsonObject root = GSON.fromJson(resp.body(), JsonObject.class);
 			List<TrackCandidate> out = new ArrayList<>(limit);
 			Set<String> seen = new LinkedHashSet<>();
-			collectYtRenderers(root, out, seen, limit);
+
+			// 1. Official YouTube Music (WEB_REMIX) — official artist songs, albums & Topic tracks
+			try {
+				JsonObject ytmClient = new JsonObject();
+				ytmClient.addProperty("clientName", "WEB_REMIX");
+				ytmClient.addProperty("clientVersion", "1.20241120.01.00");
+				ytmClient.addProperty("hl", "id");
+				ytmClient.addProperty("gl", "ID");
+				JsonObject ytmContext = new JsonObject();
+				ytmContext.add("client", ytmClient);
+				JsonObject ytmPayload = new JsonObject();
+				ytmPayload.add("context", ytmContext);
+				ytmPayload.addProperty("query", query);
+
+				HttpRequest ytmReq = HttpRequest.newBuilder(URI.create("https://music.youtube.com/youtubei/v1/search?prettyPrint=false"))
+						.timeout(Duration.ofSeconds(4))
+						.header("Content-Type", "application/json; charset=UTF-8")
+						.header("User-Agent", BROWSER_UA)
+						.header("Origin", "https://music.youtube.com")
+						.header("Referer", "https://music.youtube.com/")
+						.POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(ytmPayload), StandardCharsets.UTF_8))
+						.build();
+				HttpResponse<String> ytmResp = http.send(ytmReq, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+				if (ytmResp.statusCode() == 200) {
+					JsonObject ytmRoot = GSON.fromJson(ytmResp.body(), JsonObject.class);
+					collectYtmRenderers(ytmRoot, out, seen, limit);
+				}
+			} catch (Exception e) {
+				LOGGER.debug("[ClaritySearch][YT] WEB_REMIX fallback: {}", e.getMessage());
+			}
+
+			// 2. Standard YouTube (WEB) for additional official MVs, live & cover versions
+			if (out.size() < limit) {
+				JsonObject client = new JsonObject();
+				client.addProperty("clientName", "WEB");
+				client.addProperty("clientVersion", "2.20241201.00.00");
+				client.addProperty("hl", "id");
+				client.addProperty("gl", "ID");
+				JsonObject context = new JsonObject();
+				context.add("client", client);
+				JsonObject payload = new JsonObject();
+				payload.add("context", context);
+				payload.addProperty("query", query);
+
+				HttpRequest req = HttpRequest.newBuilder(URI.create("https://www.youtube.com/youtubei/v1/search?prettyPrint=false"))
+						.timeout(Duration.ofSeconds(4))
+						.header("Content-Type", "application/json; charset=UTF-8")
+						.header("User-Agent", BROWSER_UA)
+						.POST(HttpRequest.BodyPublishers.ofString(GSON.toJson(payload), StandardCharsets.UTF_8))
+						.build();
+				HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+				if (resp.statusCode() != 200 && out.isEmpty()) {
+					throw new IllegalStateException("YouTube InnerTube HTTP " + resp.statusCode());
+				}
+				if (resp.statusCode() == 200) {
+					JsonObject root = GSON.fromJson(resp.body(), JsonObject.class);
+					collectYtRenderers(root, out, seen, limit);
+				}
+			}
 			return out;
 		}
 
@@ -664,6 +700,78 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 					if (proc.isAlive()) proc.destroyForcibly();
 				}
 			}
+		}
+
+		private void collectYtmRenderers(JsonElement el, List<TrackCandidate> out, Set<String> seen, int limit) {
+			if (el == null || out.size() >= limit) return;
+			if (el.isJsonObject()) {
+				JsonObject obj = el.getAsJsonObject();
+				if (obj.has("musicResponsiveListItemRenderer") && obj.get("musicResponsiveListItemRenderer").isJsonObject()) {
+					JsonObject item = obj.getAsJsonObject("musicResponsiveListItemRenderer");
+					String videoId = null;
+					if (item.has("playlistItemData") && item.get("playlistItemData").isJsonObject()) {
+						videoId = optStr(item.getAsJsonObject("playlistItemData"), "videoId", null);
+					}
+					if (videoId == null && item.has("overlay") && item.get("overlay").isJsonObject()) {
+						JsonElement nav = item.getAsJsonObject("overlay");
+						videoId = findFirstString(nav, "videoId");
+					}
+					if (videoId != null && !videoId.isBlank() && item.has("flexColumns") && item.get("flexColumns").isJsonArray()) {
+						JsonArray cols = item.getAsJsonArray("flexColumns");
+						String title = cols.size() > 0 ? extractYtText(cols.get(0)) : "";
+						String sub = cols.size() > 1 ? extractYtText(cols.get(1)) : "";
+						String artist = "YouTube Music";
+						long durMs = 0L;
+						if (!sub.isEmpty()) {
+							String[] parts = sub.split("•");
+							for (String part : parts) {
+								String p = part.trim();
+								if (p.matches("\\d{1,2}:\\d{2}(:\\d{2})?")) {
+									durMs = parseDurationMs(p);
+								} else if (!p.equalsIgnoreCase("Song") && !p.equalsIgnoreCase("Video")
+										&& !p.equalsIgnoreCase("Lagu") && !p.isEmpty() && artist.equals("YouTube Music")) {
+									artist = p;
+								}
+							}
+						}
+						String artUrl = "https://i.ytimg.com/vi/" + videoId + "/hqdefault.jpg";
+						if (!title.isEmpty() && seen.add(videoId)) {
+							out.add(new TrackCandidate(videoId, id(), badgeCode(), badgeColor(), title, artist,
+									"https://www.youtube.com/watch?v=" + videoId, artUrl, durMs));
+						}
+					}
+				}
+				for (var e : obj.entrySet()) {
+					collectYtmRenderers(e.getValue(), out, seen, limit);
+					if (out.size() >= limit) return;
+				}
+			} else if (el.isJsonArray()) {
+				for (JsonElement child : el.getAsJsonArray()) {
+					collectYtmRenderers(child, out, seen, limit);
+					if (out.size() >= limit) return;
+				}
+			}
+		}
+
+		@Nullable
+		private String findFirstString(JsonElement el, String key) {
+			if (el == null) return null;
+			if (el.isJsonObject()) {
+				JsonObject o = el.getAsJsonObject();
+				if (o.has(key) && o.get(key).isJsonPrimitive()) {
+					return o.get(key).getAsString();
+				}
+				for (var e : o.entrySet()) {
+					String f = findFirstString(e.getValue(), key);
+					if (f != null) return f;
+				}
+			} else if (el.isJsonArray()) {
+				for (JsonElement child : el.getAsJsonArray()) {
+					String f = findFirstString(child, key);
+					if (f != null) return f;
+				}
+			}
+			return null;
 		}
 
 		private void collectYtRenderers(JsonElement el, List<TrackCandidate> out, Set<String> seen, int limit) {
