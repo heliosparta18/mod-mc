@@ -58,7 +58,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 	private static final Logger LOGGER = LoggerFactory.getLogger("ClarityMusic");
 	private static final Gson GSON = new Gson();
 	private static final String BROWSER_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-	private static final Pattern SC_CLIENT_ID_PATTERN = Pattern.compile("client_id=([a-zA-Z0-9]{20,40})");
+	private static final Pattern SC_CLIENT_ID_PATTERN = Pattern.compile("client_id\\s*[:=]\\s*[\"']?([a-zA-Z0-9]{20,40})");
 	private static final Pattern SC_SCRIPT_PATTERN = Pattern.compile("https://a-v2\\.sndcdn\\.com/assets/[^\"']+\\.js");
 	private static final long STREAM_TTL_MS = 15L * 60L * 1000L;
 
@@ -113,6 +113,10 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 			providerById.put(p.id(), p);
 			providerInfos.put(p.id(), ProviderInfo.IDLE);
 		}
+		searchPool.execute(() -> {
+			ensureSoundCloudClientId(false);
+			ensureYtDlpBinary();
+		});
 		Runtime.getRuntime().addShutdownHook(new Thread(this::destroyActiveProcesses, "ClarityMusic-Shutdown"));
 	}
 
@@ -661,8 +665,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 						bin.toAbsolutePath().toString(),
 						"--no-playlist", "--no-warnings", "--no-check-certificates",
 						"--socket-timeout", "8",
-						"--extractor-args", "youtube:player_client=android_vr,ios",
-						"-f", "bestaudio[ext=m4a]/bestaudio",
+						"-f", "bestaudio/best",
 						"--dump-json", track.pageOrStreamUrl()
 				).start();
 				activeYtDlp.add(proc);

@@ -157,10 +157,10 @@ public final class OnlineMusicProvider implements MusicProvider {
 		}
 
 		if (seq != playSeq.get()) return;
-		String streamUrl = resolved != null ? resolved.url() : item.url();
+		String streamUrl = resolved != null ? resolved.url() : (cand == null ? item.url() : null);
 		Map<String, String> headers = resolved != null ? resolved.httpHeaders() : null;
 		if (streamUrl == null || streamUrl.isBlank()) {
-			tryFallbackOrFail(item, idx, seq, item.badgeCode() + " tidak mengembalikan stream");
+			tryFallbackOrFail(item, idx, seq, item.badgeCode() + " gagal mengambil stream");
 			return;
 		}
 
