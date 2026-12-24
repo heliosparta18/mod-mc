@@ -198,12 +198,12 @@ public final class OnlineMusicProvider implements MusicProvider {
 			try {
 				MusicSourceProvider.ResolvedStream rs = null;
 				if ("yt".equals(nextItem.providerId())) {
+					// Never spawn competing yt-dlp.exe in background; only fast pure-HTTP exact match!
 					rs = fetcher.tryFastExactMatchForYt(nextCand);
-				}
-				if (rs == null && seq == playSeq.get()) {
+				} else if (!"dz".equals(nextItem.providerId()) && !"it".equals(nextItem.providerId()) && !"sp".equals(nextItem.providerId())) {
 					rs = fetcher.resolveStream(nextCand);
 				}
-				if (rs != null && rs.url() != null && !rs.url().isBlank()) {
+				if (rs != null && rs.url() != null && !rs.url().isBlank() && seq == playSeq.get()) {
 					fetcher.cacheAudioAsync(nextItem.id(), rs.url(), rs.httpHeaders());
 					LOGGER.info("[OnlineNativeAudio] Pre-cached next track: {}", nextItem.title());
 				}

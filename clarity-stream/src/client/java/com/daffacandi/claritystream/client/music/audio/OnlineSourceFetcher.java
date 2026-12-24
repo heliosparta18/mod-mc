@@ -63,6 +63,12 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 	private static final long STREAM_TTL_MS = 30L * 60L * 1000L;
 	private static final long MAX_DISK_CACHE_BYTES = 150L * 1024L * 1024L;
 	private static final Path DISK_CACHE_DIR = FabricLoader.getInstance().getConfigDir().resolve("clarity-stream").resolve("cache");
+	private final ExecutorService cacheExec = Executors.newSingleThreadExecutor(r -> {
+		Thread t = new Thread(r, "ClarityMusic-DiskCache");
+		t.setDaemon(true);
+		t.setPriority(Thread.MIN_PRIORITY);
+		return t;
+	});
 	private final Set<String> downloadingCache = Collections.newSetFromMap(new ConcurrentHashMap<>());
 
 	private final HttpClient http = HttpClient.newBuilder()
@@ -900,7 +906,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 		Path target = DISK_CACHE_DIR.resolve(safe + ".media");
 		if (Files.isRegularFile(target) || !downloadingCache.add(safe)) return;
 
-		searchPool.execute(() -> {
+		cacheExec.execute(() -> {
 			Path tmp = DISK_CACHE_DIR.resolve(safe + ".tmp");
 			try {
 				Files.createDirectories(DISK_CACHE_DIR);
@@ -1504,5 +1510,6 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 		resolvedCache.clear();
 		preResolvePool.shutdownNow();
 		searchPool.shutdownNow();
+		cacheExec.shutdownNow();
 	}
 }
