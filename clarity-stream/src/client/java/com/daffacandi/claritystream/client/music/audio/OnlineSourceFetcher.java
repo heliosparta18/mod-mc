@@ -306,6 +306,12 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 			}
 		}
 		try {
+			ResolvedStream remote = tryRemoteResolver(track);
+			if (remote != null) {
+				resolvedCache.put(cacheKey, new CachedStream(remote, System.currentTimeMillis() + STREAM_TTL_MS));
+				created.complete(remote);
+				return remote;
+			}
 			MusicSourceProvider p = providerById.get(track.providerId());
 			if (p == null) {
 				throw new IllegalStateException("Unknown provider: " + track.providerId());
@@ -878,6 +884,52 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 					if (out.size() >= limit) return;
 				}
 			}
+		}
+	}
+
+	@Nullable
+	private ResolvedStream tryRemoteResolver(TrackCandidate track) {
+		String base = MusicConfig.get().resolverApiUrl;
+		if (base == null || base.isBlank()) return null;
+		String cleanBase = base.trim().replaceAll("/+$", "");
+		try {
+			String url = cleanBase + "/v1/resolve?id=" + URLEncoder.encode(track.id(), StandardCharsets.UTF_8)
+					+ "&provider=" + URLEncoder.encode(track.providerId(), StandardCharsets.UTF_8)
+					+ "&title=" + URLEncoder.encode(track.title(), StandardCharsets.UTF_8)
+					+ "&artist=" + URLEncoder.encode(track.artist(), StandardCharsets.UTF_8)
+					+ "&duration_ms=" + Math.max(0L, track.durationMs());
+			HttpRequest.Builder rb = HttpRequest.newBuilder(URI.create(url))
+					.timeout(Duration.ofSeconds(10))
+					.header("User-Agent", BROWSER_UA)
+					.GET();
+			String apiKey = MusicConfig.get().resolverApiKey;
+			if (apiKey != null && !apiKey.isBlank()) {
+				rb.header("X-API-Key", apiKey.trim());
+			}
+			HttpResponse<String> resp = http.send(rb.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+			if (resp.statusCode() != 200) {
+				LOGGER.warn("[ClarityResolver] HTTP {} for {}:{}, fallback local", resp.statusCode(), track.providerId(), track.id());
+				return null;
+			}
+			JsonObject obj = GSON.fromJson(resp.body(), JsonObject.class);
+			if (obj == null || !obj.has("url") || obj.get("url").isJsonNull()) return null;
+			String streamUrl = obj.get("url").getAsString();
+			if (streamUrl.isBlank()) return null;
+			Map<String, String> hdrs = new LinkedHashMap<>();
+			if (obj.has("headers") && obj.get("headers").isJsonObject()) {
+				for (var e : obj.getAsJsonObject("headers").entrySet()) {
+					if (e.getValue().isJsonPrimitive()) hdrs.put(e.getKey(), e.getValue().getAsString());
+				}
+			}
+			hdrs.putIfAbsent("User-Agent", BROWSER_UA);
+			LOGGER.info("[ClarityResolver] Resolved {}:{} via remote API (cached={}, elapsed={}ms)",
+					track.providerId(), track.id(),
+					obj.has("cached") && obj.get("cached").getAsBoolean(),
+					obj.has("elapsed_ms") ? obj.get("elapsed_ms").getAsString() : "?");
+			return new ResolvedStream(streamUrl, Map.copyOf(hdrs), true);
+		} catch (Exception e) {
+			LOGGER.warn("[ClarityResolver] Remote API unreachable ({}), fallback local", e.getMessage());
+			return null;
 		}
 	}
 

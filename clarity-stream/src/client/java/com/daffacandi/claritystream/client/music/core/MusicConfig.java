@@ -44,6 +44,9 @@ public final class MusicConfig {
 	public String jamendoClientId = "";
 	public String spotifyClientId = "";
 	public String spotifyClientSecret = "";
+	// Optional self-hosted Clarity Resolver API (Option 3) — leave blank for local mode
+	public String resolverApiUrl = "";
+	public String resolverApiKey = "";
 
 	// SociaBuzz MediaShare HUD
 	public MediaPosition mediaPosition = MediaPosition.TOP_CENTER;

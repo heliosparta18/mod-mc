@@ -1,0 +1,23 @@
+services:
+  - type: web
+    name: clarity-resolver
+    runtime: docker
+    plan: free
+    healthCheckPath: /v1/health
+    envVars:
+      - key: ENV
+        value: production
+      - key: RATE_LIMIT_PER_MIN
+        value: "60"
+      - key: RESOLVE_CACHE_TTL_SEC
+        value: "1800"
+      - key: MAX_CONCURRENT_YTDLP
+        value: "2"
+      - key: CLARITY_API_KEYS
+        sync: false
+      - key: SPOTIFY_CLIENT_ID
+        sync: false
+      - key: SPOTIFY_CLIENT_SECRET
+        sync: false
+      - key: JAMENDO_CLIENT_ID
+        sync: false

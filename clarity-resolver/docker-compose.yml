@@ -1,0 +1,14 @@
+services:
+  clarity-resolver:
+    build: .
+    container_name: clarity-resolver
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      - PORT=8080
+    # Uncomment jika memakai cookies.txt untuk melewati bot-check YouTube di IP VPS:
+    # volumes:
+    #   - ./cookies.txt:/app/cookies.txt:ro
