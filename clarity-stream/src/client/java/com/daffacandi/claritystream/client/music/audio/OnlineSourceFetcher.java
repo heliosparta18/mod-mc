@@ -72,9 +72,10 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 		t.setDaemon(true);
 		return t;
 	});
-	private final ExecutorService preResolvePool = Executors.newFixedThreadPool(2, r -> {
+	private final ExecutorService preResolvePool = Executors.newSingleThreadExecutor(r -> {
 		Thread t = new Thread(r, "ClarityMusic-PreResolve");
 		t.setDaemon(true);
+		t.setPriority(Thread.NORM_PRIORITY - 1);
 		return t;
 	});
 
@@ -248,10 +249,10 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 		}
 	}
 
-	public void preResolveTop(List<TrackCandidate> list) {
+	public void preResolveTopYtOnly(List<TrackCandidate> list) {
 		if (list == null || list.isEmpty()) return;
+		if (!inFlightResolves.isEmpty() || !activeYtDlp.isEmpty()) return;
 		final long seq = preResolveSeq.incrementAndGet();
-		// Pre-resolve ONLY the #1 YouTube Music track so it plays instantly without competing yt-dlp processes
 		TrackCandidate firstYt = null;
 		for (TrackCandidate c : list) {
 			if ("yt".equals(c.providerId())) {
@@ -259,18 +260,22 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 				break;
 			}
 		}
-		if (firstYt == null) firstYt = list.get(0);
+		if (firstYt == null) return;
 		final TrackCandidate target = firstYt;
 		String key = target.badgeCode() + ":" + target.id();
 		if (getCachedStream(key) != null) return;
 		preResolvePool.execute(() -> {
-			if (seq != preResolveSeq.get()) return;
+			if (seq != preResolveSeq.get() || !activeYtDlp.isEmpty()) return;
 			try {
 				resolveStream(target);
 			} catch (Exception e) {
 				LOGGER.debug("[ClarityMusic][{}] Pre-resolve skipped for {}: {}", target.badgeCode(), target.id(), e.getMessage());
 			}
 		});
+	}
+
+	public void preResolveTop(List<TrackCandidate> list) {
+		preResolveTopYtOnly(list);
 	}
 
 	@Nullable

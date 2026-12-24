@@ -105,7 +105,15 @@ public final class OnlineMusicProvider implements MusicProvider {
 			return;
 		}
 		long sid = fetcher.nextSearchId();
-		fetcher.searchProgressive(query.trim(), sid, list -> applyCandidates(list, onPartialResults), onAllDone);
+		fetcher.searchProgressive(query.trim(), sid,
+				list -> applyCandidates(list, onPartialResults),
+				() -> {
+					fetcher.preResolveTopYtOnly(this.results.stream()
+							.map(r -> candidateMap.get(r.id()))
+							.filter(java.util.Objects::nonNull)
+							.toList());
+					onAllDone.run();
+				});
 	}
 
 	private void applyCandidates(List<MusicSourceProvider.TrackCandidate> list, Consumer<List<SearchResult>> onResults) {
@@ -125,7 +133,6 @@ public final class OnlineMusicProvider implements MusicProvider {
 		this.summaryCache = List.copyOf(summaries);
 		this.results = List.copyOf(parsed);
 		onResults.accept(this.results);
-		fetcher.preResolveTop(list);
 	}
 
 	public void playIndex(int index) {
