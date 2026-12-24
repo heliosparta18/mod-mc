@@ -164,7 +164,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 			return;
 		}
 
-		playWithNativeFfmpeg(item, idx, seq, streamUrl, headers, true);
+		playWithNativeFfmpeg(item, idx, seq, streamUrl, headers, false);
 	}
 
 	private void playWithNativeFfmpeg(SearchResult item, int idx, long seq, String uri,

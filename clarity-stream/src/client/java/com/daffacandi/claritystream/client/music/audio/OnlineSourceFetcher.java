@@ -82,6 +82,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 	private final Map<String, MusicSourceProvider> providerById = new LinkedHashMap<>();
 	private final Map<String, ProviderInfo> providerInfos = new ConcurrentHashMap<>();
 	private final Map<String, CachedStream> resolvedCache = new ConcurrentHashMap<>();
+	private final Map<String, CompletableFuture<ResolvedStream>> inFlightResolves = new ConcurrentHashMap<>();
 	private final Set<Process> activeYtDlp = Collections.newSetFromMap(new ConcurrentHashMap<>());
 	private final AtomicLong activeSearchId = new AtomicLong(0L);
 	private final AtomicLong preResolveSeq = new AtomicLong(0L);
@@ -193,7 +194,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 					buckets.put(p.id(), res);
 					List<TrackCandidate> merged;
 					synchronized (mergeLock) {
-						merged = interleaveBuckets(buckets, 80);
+						merged = interleaveBuckets(buckets, q, 80);
 					}
 					if (searchId == activeSearchId.get()) {
 						onPartialResult.accept(merged);
@@ -234,7 +235,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 					buckets.put(p.id(), res);
 					List<TrackCandidate> merged;
 					synchronized (mergeLock) {
-						merged = interleaveBuckets(buckets, 30);
+						merged = interleaveBuckets(buckets, "", 30);
 					}
 					if (searchId == activeSearchId.get()) {
 						onPartialResult.accept(merged);
@@ -250,20 +251,26 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 	public void preResolveTop(List<TrackCandidate> list) {
 		if (list == null || list.isEmpty()) return;
 		final long seq = preResolveSeq.incrementAndGet();
-		int limit = Math.min(2, list.size());
-		for (int i = 0; i < limit; i++) {
-			final TrackCandidate c = list.get(i);
-			String key = c.badgeCode() + ":" + c.id();
-			if (getCachedStream(key) != null) continue;
-			preResolvePool.execute(() -> {
-				if (seq != preResolveSeq.get()) return;
-				try {
-					resolveStream(c);
-				} catch (Exception e) {
-					LOGGER.debug("[ClarityMusic][{}] Pre-resolve skipped for {}: {}", c.badgeCode(), c.id(), e.getMessage());
-				}
-			});
+		// Pre-resolve ONLY the #1 YouTube Music track so it plays instantly without competing yt-dlp processes
+		TrackCandidate firstYt = null;
+		for (TrackCandidate c : list) {
+			if ("yt".equals(c.providerId())) {
+				firstYt = c;
+				break;
+			}
 		}
+		if (firstYt == null) firstYt = list.get(0);
+		final TrackCandidate target = firstYt;
+		String key = target.badgeCode() + ":" + target.id();
+		if (getCachedStream(key) != null) return;
+		preResolvePool.execute(() -> {
+			if (seq != preResolveSeq.get()) return;
+			try {
+				resolveStream(target);
+			} catch (Exception e) {
+				LOGGER.debug("[ClarityMusic][{}] Pre-resolve skipped for {}: {}", target.badgeCode(), target.id(), e.getMessage());
+			}
+		});
 	}
 
 	@Nullable
@@ -273,17 +280,35 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 		if (hit != null) {
 			return hit;
 		}
-		MusicSourceProvider p = providerById.get(track.providerId());
-		if (p == null) {
-			throw new IllegalStateException("Unknown provider: " + track.providerId());
+		// Deduplicate concurrent resolves for the exact same track (e.g., pre-resolve + user click)
+		CompletableFuture<ResolvedStream> created = new CompletableFuture<>();
+		CompletableFuture<ResolvedStream> existing = inFlightResolves.putIfAbsent(cacheKey, created);
+		if (existing != null) {
+			try {
+				return existing.get(16, TimeUnit.SECONDS);
+			} catch (Exception e) {
+				throw new IllegalStateException("Resolve failed/timeout: " + e.getMessage(), e);
+			}
 		}
-		long t0 = System.currentTimeMillis();
-		ResolvedStream resolved = p.resolvePlayableStream(track);
-		LOGGER.info("[ClarityMusic][{}] Resolved stream for {} in {} ms", p.badgeCode(), track.id(), System.currentTimeMillis() - t0);
-		if (resolved != null && resolved.url() != null && !resolved.url().isBlank()) {
-			resolvedCache.put(cacheKey, new CachedStream(resolved, System.currentTimeMillis() + STREAM_TTL_MS));
+		try {
+			MusicSourceProvider p = providerById.get(track.providerId());
+			if (p == null) {
+				throw new IllegalStateException("Unknown provider: " + track.providerId());
+			}
+			long t0 = System.currentTimeMillis();
+			ResolvedStream resolved = p.resolvePlayableStream(track);
+			LOGGER.info("[ClarityMusic][{}] Resolved stream for {} in {} ms", p.badgeCode(), track.id(), System.currentTimeMillis() - t0);
+			if (resolved != null && resolved.url() != null && !resolved.url().isBlank()) {
+				resolvedCache.put(cacheKey, new CachedStream(resolved, System.currentTimeMillis() + STREAM_TTL_MS));
+			}
+			created.complete(resolved);
+			return resolved;
+		} catch (Exception e) {
+			created.completeExceptionally(e);
+			throw e;
+		} finally {
+			inFlightResolves.remove(cacheKey, created);
 		}
-		return resolved;
 	}
 
 	public List<TrackCandidate> searchSingle(String providerId, String query) throws Exception {
@@ -300,7 +325,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 		return null;
 	}
 
-	private static List<TrackCandidate> interleaveBuckets(Map<String, List<TrackCandidate>> buckets, int limit) {
+	private static List<TrackCandidate> interleaveBuckets(Map<String, List<TrackCandidate>> buckets, String query, int limit) {
 		String[] order = { "yt", "dz", "it", "js", "sc", "sp", "jm", "au", "bl" };
 		Map<String, TrackCandidate> out = new LinkedHashMap<>();
 		Set<String> seenMeta = new LinkedHashSet<>();
@@ -320,7 +345,32 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 				}
 			}
 		}
-		return List.copyOf(out.values());
+		List<TrackCandidate> ranked = new ArrayList<>(out.values());
+		String qNorm = query == null ? "" : query.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", " ").trim();
+		if (!qNorm.isEmpty()) {
+			String[] terms = qNorm.split("\\s+");
+			ranked.sort((a, b) -> {
+				int sa = relevanceScore(a, qNorm, terms);
+				int sb = relevanceScore(b, qNorm, terms);
+				return Integer.compare(sb, sa);
+			});
+		}
+		return List.copyOf(ranked);
+	}
+
+	private static int relevanceScore(TrackCandidate c, String qNorm, String[] terms) {
+		String hay = (c.title() + " " + c.artist()).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", " ");
+		int score = 0;
+		if (hay.contains(qNorm)) score += 30;
+		int matched = 0;
+		for (String t : terms) {
+			if (t.length() >= 2 && hay.contains(t)) matched++;
+		}
+		score += matched * 12;
+		// Prefer official music catalogs at equal relevance
+		if ("yt".equals(c.providerId())) score += 8;
+		else if ("dz".equals(c.providerId()) || "it".equals(c.providerId()) || "sp".equals(c.providerId())) score += 6;
+		return score;
 	}
 
 	// ==================== 1. AudiusProvider ([AU]) ====================
@@ -665,45 +715,33 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 		public ResolvedStream resolvePlayableStream(TrackCandidate track) throws Exception {
 			Path bin = ensureYtDlpBinary();
 			if (bin == null) throw new IllegalStateException("yt-dlp tidak tersedia");
-			destroyActiveProcesses();
 			Process proc = null;
 			try {
 				proc = new ProcessBuilder(
 						bin.toAbsolutePath().toString(),
 						"--no-playlist", "--no-warnings", "--no-check-certificates",
-						"--socket-timeout", "8",
-						"-f", "bestaudio/best",
-						"--dump-json", track.pageOrStreamUrl()
+						"--no-cache-dir", "--socket-timeout", "6",
+						"-f", "140/251/bestaudio/best",
+						"-g", track.pageOrStreamUrl()
 				).start();
 				activeYtDlp.add(proc);
-				String jsonLine = null;
+				String urlLine = null;
 				try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
 					String line;
 					while ((line = br.readLine()) != null) {
-						if (line.startsWith("{")) {
-							jsonLine = line;
+						String trimmed = line.trim();
+						if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+							urlLine = trimmed;
 							break;
 						}
 					}
 				}
-				if (!proc.waitFor(12, TimeUnit.SECONDS)) {
+				if (!proc.waitFor(15, TimeUnit.SECONDS)) {
 					proc.destroyForcibly();
-					throw new IllegalStateException("Timeout yt-dlp (>12s)");
+					throw new IllegalStateException("Timeout yt-dlp (>15s)");
 				}
-				if (jsonLine == null) throw new IllegalStateException("yt-dlp tidak mengembalikan stream JSON");
-				JsonObject obj = GSON.fromJson(jsonLine, JsonObject.class);
-				String url = obj.get("url").getAsString();
-				Map<String, String> hdrs = new LinkedHashMap<>();
-				if (obj.has("http_headers") && obj.get("http_headers").isJsonObject()) {
-					JsonObject jo = obj.getAsJsonObject("http_headers");
-					for (String k : new String[] { "User-Agent", "Referer", "Origin" }) {
-						if (jo.has(k) && !jo.get(k).isJsonNull()) {
-							hdrs.put(k, jo.get(k).getAsString());
-						}
-					}
-				}
-				hdrs.putIfAbsent("User-Agent", BROWSER_UA);
-				return new ResolvedStream(url, Map.copyOf(hdrs), true);
+				if (urlLine == null) throw new IllegalStateException("yt-dlp tidak mengembalikan URL audio");
+				return new ResolvedStream(urlLine, Map.of("User-Agent", BROWSER_UA), true);
 			} finally {
 				if (proc != null) {
 					activeYtDlp.remove(proc);
@@ -819,13 +857,30 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 
 	private ResolvedStream resolveFullAudioBridge(TrackCandidate track, @Nullable String previewFallback) throws Exception {
 		String q = (track.artist() + " " + track.title()).trim();
-		for (String fallbackPid : new String[] { "js", "yt" }) {
+		String artistNorm = track.artist().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "").trim();
+		String titleNorm = track.title().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "").trim();
+
+		// Prioritize YouTube Music FIRST so official artist songs always match the requested artist!
+		for (String fallbackPid : new String[] { "yt", "js" }) {
 			MusicSourceProvider fb = providerById.get(fallbackPid);
 			if (fb == null) continue;
 			try {
-				List<TrackCandidate> matches = fb.search(q, 3);
-				if (!matches.isEmpty()) {
-					ResolvedStream rs = resolveStream(matches.get(0));
+				List<TrackCandidate> matches = fb.search(q, 5);
+				TrackCandidate best = null;
+				for (TrackCandidate m : matches) {
+					String hay = (m.title() + " " + m.artist()).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "");
+					boolean titleHit = !titleNorm.isEmpty() && hay.contains(titleNorm);
+					boolean artistHit = !artistNorm.isEmpty() && hay.contains(artistNorm);
+					if (titleHit && artistHit) {
+						best = m;
+						break;
+					}
+				}
+				if (best == null && "yt".equals(fallbackPid) && !matches.isEmpty()) {
+					best = matches.get(0);
+				}
+				if (best != null) {
+					ResolvedStream rs = resolveStream(best);
 					if (rs != null && rs.url() != null && !rs.url().isBlank()) {
 						return rs;
 					}
