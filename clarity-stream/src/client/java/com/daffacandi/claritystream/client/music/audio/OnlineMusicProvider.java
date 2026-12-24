@@ -32,6 +32,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 	private final OnlineSourceFetcher fetcher = new OnlineSourceFetcher();
 	private final Map<String, String> artworkUrls = new ConcurrentHashMap<>();
 	private final Map<String, MusicSourceProvider.TrackCandidate> candidateMap = new ConcurrentHashMap<>();
+	private final List<SearchResult> queue = new java.util.concurrent.CopyOnWriteArrayList<>();
 
 	private final ExecutorService resolveExec = Executors.newCachedThreadPool(r -> {
 		Thread t = new Thread(r, "Clarity-Online-Resolve");
@@ -92,6 +93,62 @@ public final class OnlineMusicProvider implements MusicProvider {
 
 	public boolean isBuffering() {
 		return buffering;
+	}
+
+	public List<SearchResult> queueItems() {
+		return List.copyOf(queue);
+	}
+
+	public void addToQueue(SearchResult item) {
+		if (item == null) return;
+		queue.add(item);
+	}
+
+	public void removeFromQueue(int index) {
+		if (index >= 0 && index < queue.size()) {
+			queue.remove(index);
+		}
+	}
+
+	public void clearQueue() {
+		queue.clear();
+	}
+
+	public void playQueueIndex(int index) {
+		if (index < 0 || index >= queue.size()) return;
+		SearchResult item = queue.remove(index);
+		playDirectResult(item);
+	}
+
+	public void playFavorite(com.daffacandi.claritystream.client.music.core.MusicConfig.SavedTrack fav) {
+		if (fav == null || fav.id == null || fav.id.isBlank()) return;
+		SearchResult item = new SearchResult(fav.id, fav.providerId, fav.badgeCode, fav.badgeColor,
+				fav.title, fav.artist, fav.url, fav.durationMs);
+		playDirectResult(item);
+	}
+
+	public void playDirectResult(SearchResult item) {
+		if (item == null) return;
+		if (!candidateMap.containsKey(item.id()) && item.url() != null && !item.url().isBlank()) {
+			String rawId = item.id().contains("_") ? item.id().substring(item.id().indexOf('_') + 1) : item.id();
+			candidateMap.put(item.id(), new MusicSourceProvider.TrackCandidate(
+					rawId, item.providerId(), item.badgeCode(), item.badgeColor(),
+					item.title(), item.artist(), item.url(), artworkUrls.get(item.id()), item.durationMs()));
+		}
+		int idx = results.indexOf(item);
+		if (idx >= 0) {
+			playIndex(idx);
+			return;
+		}
+		this.currentIndex = -1;
+		long seq = playSeq.incrementAndGet();
+		this.lastError = null;
+		this.errorExpiresAtMs = 0L;
+		this.buffering = true;
+		this.playing.set(true);
+		this.currentDurationMs = item.durationMs();
+		publishState(item, -1, 0L, null);
+		resolveExec.execute(() -> startStreamWithFallback(item, -1, seq));
 	}
 
 	private void loadTrending() {
@@ -375,6 +432,11 @@ public final class OnlineMusicProvider implements MusicProvider {
 
 	@Override
 	public void next() {
+		if (!queue.isEmpty()) {
+			SearchResult nextQueued = queue.remove(0);
+			playDirectResult(nextQueued);
+			return;
+		}
 		if (!results.isEmpty()) {
 			int next = (currentIndex + 1) % results.size();
 			playIndex(next);

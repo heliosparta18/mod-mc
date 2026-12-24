@@ -48,6 +48,58 @@ public final class MusicConfig {
 	public String resolverApiUrl = "";
 	public String resolverApiKey = "";
 
+	// Saved favorite tracks (persistent across sessions)
+	public java.util.List<SavedTrack> favorites = new java.util.ArrayList<>();
+
+	public static class SavedTrack {
+		public String id = "";
+		public String providerId = "yt";
+		public String badgeCode = "YT";
+		public int badgeColor = 0xFFFF4D4D;
+		public String title = "";
+		public String artist = "";
+		public String url = "";
+		public long durationMs = 0L;
+
+		public SavedTrack() {}
+
+		public SavedTrack(String id, String providerId, String badgeCode, int badgeColor,
+						  String title, String artist, String url, long durationMs) {
+			this.id = id == null ? "" : id;
+			this.providerId = providerId == null ? "yt" : providerId;
+			this.badgeCode = badgeCode == null ? "YT" : badgeCode;
+			this.badgeColor = badgeColor;
+			this.title = title == null ? "" : title;
+			this.artist = artist == null ? "" : artist;
+			this.url = url == null ? "" : url;
+			this.durationMs = Math.max(0L, durationMs);
+		}
+	}
+
+	public boolean isFavorite(String id) {
+		if (id == null || id.isBlank() || favorites == null) return false;
+		for (SavedTrack t : favorites) {
+			if (t != null && id.equals(t.id)) return true;
+		}
+		return false;
+	}
+
+	public boolean toggleFavorite(SavedTrack track) {
+		if (track == null || track.id == null || track.id.isBlank()) return false;
+		if (favorites == null) favorites = new java.util.ArrayList<>();
+		for (int i = 0; i < favorites.size(); i++) {
+			SavedTrack t = favorites.get(i);
+			if (t != null && track.id.equals(t.id)) {
+				favorites.remove(i);
+				save();
+				return false;
+			}
+		}
+		favorites.add(0, track);
+		save();
+		return true;
+	}
+
 	// SociaBuzz MediaShare HUD
 	public MediaPosition mediaPosition = MediaPosition.TOP_CENTER;
 	public float mediaScale = 1.0f;
@@ -235,6 +287,15 @@ public final class MusicConfig {
 		mediaScale = Math.max(0.6f, Math.min(1.6f, mediaScale));
 		if (musicFolder == null || musicFolder.isBlank()) {
 			musicFolder = "clarity-music";
+		}
+		if (favorites == null) {
+			favorites = new java.util.ArrayList<>();
+		}
+		if (resolverApiUrl == null) {
+			resolverApiUrl = "";
+		}
+		if (resolverApiKey == null) {
+			resolverApiKey = "";
 		}
 	}
 }

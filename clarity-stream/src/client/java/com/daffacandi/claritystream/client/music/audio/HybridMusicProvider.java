@@ -104,6 +104,34 @@ public final class HybridMusicProvider implements MusicProvider {
 		return onlineActive && online.isBuffering();
 	}
 
+	public List<OnlineMusicProvider.SearchResult> onlineQueue() {
+		return online.queueItems();
+	}
+
+	public void addOnlineToQueue(OnlineMusicProvider.SearchResult item) {
+		online.addToQueue(item);
+	}
+
+	public void removeFromQueue(int index) {
+		online.removeFromQueue(index);
+	}
+
+	public void clearQueue() {
+		online.clearQueue();
+	}
+
+	public void playQueueIndex(int index) {
+		onlineActive = true;
+		local.pausePlayback();
+		online.playQueueIndex(index);
+	}
+
+	public void playFavorite(MusicConfig.SavedTrack fav) {
+		onlineActive = true;
+		local.pausePlayback();
+		online.playFavorite(fav);
+	}
+
 	private void publishActive() {
 		if (onlineActive) {
 			listener.accept(onlineState);

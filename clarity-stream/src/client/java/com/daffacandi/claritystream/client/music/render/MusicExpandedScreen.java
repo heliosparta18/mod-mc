@@ -59,8 +59,12 @@ public final class MusicExpandedScreen extends Screen {
 	private int playlistScroll = 0;
 
 	private enum TabMode {
-		ONLINE, LOCAL, AUDIO_EQ, STYLE, LIVE_CHAT, SOCIABUZZ
+		ONLINE, LOCAL, PLAYLIST, AUDIO_EQ, STYLE, LIVE_CHAT, SOCIABUZZ
 	}
+
+	private boolean playlistQueueView = false;
+	private String lastQueuedFeedback = "";
+	private long queuedFeedbackUntilMs = 0L;
 
 	private static final int[] LETTER_COLORS = {
 			0x00000000, 0xFFFFFFFF, 0xFFEF4444, 0xFFF97316, 0xFFFACC15, 0xFF4ADE80, 0xFF2DD4BF, 0xFF60A5FA,
@@ -200,14 +204,15 @@ public final class MusicExpandedScreen extends Screen {
 		GlassRenderer.renderGlassButton(g, font, closeBtnX, py + 10, 16, 16, Component.literal("x"),
 				inside(mouseX, mouseY, closeBtnX, py + 10, 16, 16), true, glassCfg, openAnim);
 
-		// 2. Tabs Row (Online / Lokal / EQ / Style / Chat / SociaBuzz)
+		// 2. Tabs Row (Online / Lokal / Playlist / EQ / Style / Chat / SociaBuzz)
 		int tabY = py + 32;
-		renderPillTab(g, px + 12, tabY, 40, 16, "Online", activeTab == TabMode.ONLINE, inside(mouseX, mouseY, px + 12, tabY, 40, 16), openAnim);
-		renderPillTab(g, px + 55, tabY, 36, 16, "Lokal", activeTab == TabMode.LOCAL, inside(mouseX, mouseY, px + 55, tabY, 36, 16), openAnim);
-		renderPillTab(g, px + 94, tabY, 26, 16, "EQ", activeTab == TabMode.AUDIO_EQ, inside(mouseX, mouseY, px + 94, tabY, 26, 16), openAnim);
-		renderPillTab(g, px + 123, tabY, 34, 16, "Style", activeTab == TabMode.STYLE, inside(mouseX, mouseY, px + 123, tabY, 34, 16), openAnim);
-		renderPillTab(g, px + 160, tabY, 34, 16, "Chat", activeTab == TabMode.LIVE_CHAT, inside(mouseX, mouseY, px + 160, tabY, 34, 16), openAnim);
-		renderPillTab(g, px + 197, tabY, 54, 16, "SociaBuzz", activeTab == TabMode.SOCIABUZZ, inside(mouseX, mouseY, px + 197, tabY, 54, 16), openAnim);
+		renderPillTab(g, px + 12, tabY, 38, 16, "Online", activeTab == TabMode.ONLINE, inside(mouseX, mouseY, px + 12, tabY, 38, 16), openAnim);
+		renderPillTab(g, px + 52, tabY, 34, 16, "Lokal", activeTab == TabMode.LOCAL, inside(mouseX, mouseY, px + 52, tabY, 34, 16), openAnim);
+		renderPillTab(g, px + 88, tabY, 44, 16, "Playlist", activeTab == TabMode.PLAYLIST, inside(mouseX, mouseY, px + 88, tabY, 44, 16), openAnim);
+		renderPillTab(g, px + 134, tabY, 22, 16, "EQ", activeTab == TabMode.AUDIO_EQ, inside(mouseX, mouseY, px + 134, tabY, 22, 16), openAnim);
+		renderPillTab(g, px + 158, tabY, 32, 16, "Style", activeTab == TabMode.STYLE, inside(mouseX, mouseY, px + 158, tabY, 32, 16), openAnim);
+		renderPillTab(g, px + 192, tabY, 30, 16, "Chat", activeTab == TabMode.LIVE_CHAT, inside(mouseX, mouseY, px + 192, tabY, 30, 16), openAnim);
+		renderPillTab(g, px + 224, tabY, 52, 16, "SociaBuzz", activeTab == TabMode.SOCIABUZZ, inside(mouseX, mouseY, px + 224, tabY, 52, 16), openAnim);
 
 		// 3. Left Column: Queue / Recommendations / EQ / Style / Live Chat / SociaBuzz
 		int leftX = px + 12;
@@ -225,6 +230,10 @@ public final class MusicExpandedScreen extends Screen {
 		} else if (activeTab == TabMode.SOCIABUZZ) {
 			super.render(g, mouseX, mouseY, partialTick);
 			renderSociaBuzzLeftPanel(g, leftX, bodyY, mouseX, mouseY, titleColor, subColor);
+		} else if (activeTab == TabMode.PLAYLIST) {
+			if (searchBox != null) searchBox.setVisible(false);
+			super.render(g, mouseX, mouseY, partialTick);
+			renderPlaylistLeftPanel(g, renderer, manager, leftX, bodyY, py + PANEL_H - 68, mouseX, mouseY, titleColor, subColor);
 		} else {
 			// Search header or inline search bar
 			retryBtnVisible = false;
@@ -361,8 +370,18 @@ public final class MusicExpandedScreen extends Screen {
 						GlassRenderer.renderGlassPanelWithColor(g, leftX + 24, rowY + 11, badgeW, 9, 3.0f,
 								withAlpha(r.badgeColor(), 0.85f * openAnim), 0.0f);
 						g.drawString(font, r.badgeCode(), leftX + 26, rowY + 12, 0xFFFFFFFF, false);
-						g.drawString(font, trimText((active ? "▶ " : "") + r.title(), leftW - 28), leftX + 25, rowY + 2, titleColor, false);
-						g.drawString(font, trimText(r.artist(), leftW - 48), leftX + 45, rowY + 12, subColor, false);
+						g.drawString(font, trimText((active ? "▶ " : "") + r.title(), leftW - 56), leftX + 25, rowY + 2, titleColor, false);
+						g.drawString(font, trimText(r.artist(), leftW - 76), leftX + 45, rowY + 12, subColor, false);
+
+						// Right-side row actions: + (add to queue) and ♥ (favorite toggle)
+						int plusX = leftX + leftW - 26;
+						int heartX = leftX + leftW - 13;
+						boolean hovPlus = !isSourceDropdownOpen && inside(mouseX, mouseY, plusX, rowY + 2, 11, 18);
+						boolean hovHeart = !isSourceDropdownOpen && inside(mouseX, mouseY, heartX, rowY + 2, 12, 18);
+						boolean isFav = MusicConfig.get().isFavorite(r.id());
+						g.drawString(font, "+", plusX + 2, rowY + 6, hovPlus ? 0xFFFFFFFF : subColor, false);
+						g.drawString(font, "♥", heartX + 1, rowY + 6,
+								isFav ? 0xFFFF4D6D : (hovHeart ? 0xFFFF99AC : 0x77FFFFFF), false);
 					}
 				}
 			} else {
@@ -954,13 +973,13 @@ public final class MusicExpandedScreen extends Screen {
 
 		// Tabs
 		int tabY = py + 32;
-		if (inside(mx, my, px + 12, tabY, 40, 16)) {
+		if (inside(mx, my, px + 12, tabY, 38, 16)) {
 			activeTab = TabMode.ONLINE;
 			if (chatBox != null) chatBox.setVisible(false);
 			playlistScroll = 0;
 			return true;
 		}
-		if (inside(mx, my, px + 55, tabY, 36, 16)) {
+		if (inside(mx, my, px + 52, tabY, 34, 16)) {
 			activeTab = TabMode.LOCAL;
 			searchVisible = false;
 			if (searchBox != null) searchBox.setVisible(false);
@@ -968,28 +987,36 @@ public final class MusicExpandedScreen extends Screen {
 			playlistScroll = 0;
 			return true;
 		}
-		if (inside(mx, my, px + 94, tabY, 26, 16)) {
+		if (inside(mx, my, px + 88, tabY, 44, 16)) {
+			activeTab = TabMode.PLAYLIST;
+			searchVisible = false;
+			if (searchBox != null) searchBox.setVisible(false);
+			if (chatBox != null) chatBox.setVisible(false);
+			playlistScroll = 0;
+			return true;
+		}
+		if (inside(mx, my, px + 134, tabY, 22, 16)) {
 			activeTab = TabMode.AUDIO_EQ;
 			searchVisible = false;
 			if (searchBox != null) searchBox.setVisible(false);
 			if (chatBox != null) chatBox.setVisible(false);
 			return true;
 		}
-		if (inside(mx, my, px + 123, tabY, 34, 16)) {
+		if (inside(mx, my, px + 158, tabY, 32, 16)) {
 			activeTab = TabMode.STYLE;
 			searchVisible = false;
 			if (searchBox != null) searchBox.setVisible(false);
 			if (chatBox != null) chatBox.setVisible(false);
 			return true;
 		}
-		if (inside(mx, my, px + 160, tabY, 34, 16)) {
+		if (inside(mx, my, px + 192, tabY, 30, 16)) {
 			activeTab = TabMode.LIVE_CHAT;
 			searchVisible = false;
 			if (searchBox != null) searchBox.setVisible(false);
 			if (chatBox != null) chatBox.setVisible(true);
 			return true;
 		}
-		if (inside(mx, my, px + 197, tabY, 54, 16)) {
+		if (inside(mx, my, px + 224, tabY, 52, 16)) {
 			activeTab = TabMode.SOCIABUZZ;
 			searchVisible = false;
 			if (searchBox != null) searchBox.setVisible(false);
@@ -1215,6 +1242,69 @@ public final class MusicExpandedScreen extends Screen {
 				cfg.save();
 				return true;
 			}
+		} else if (activeTab == TabMode.PLAYLIST) {
+			HybridMusicProvider hybrid = (provider instanceof HybridMusicProvider h) ? h : null;
+			int half = (leftW - 4) / 2;
+			if (inside(mx, my, leftX, bodyY, half, 16)) {
+				playlistQueueView = false;
+				playlistScroll = 0;
+				return true;
+			}
+			if (inside(mx, my, leftX + half + 4, bodyY, half, 16)) {
+				playlistQueueView = true;
+				playlistScroll = 0;
+				return true;
+			}
+			int listY = bodyY + 21;
+			int listH = Math.max(ROW_H, (py + PANEL_H - 68) - listY);
+			int visibleRows = Math.max(1, listH / ROW_H);
+			if (!playlistQueueView) {
+				List<MusicConfig.SavedTrack> favs = MusicConfig.get().favorites;
+				for (int i = 0; i < visibleRows; i++) {
+					int idx = playlistScroll + i;
+					if (idx >= favs.size()) break;
+					int rowY = listY + i * ROW_H;
+					if (!inside(mx, my, leftX, rowY, leftW, ROW_H - 2)) continue;
+					MusicConfig.SavedTrack fav = favs.get(idx);
+					int plusX = leftX + leftW - 26;
+					int heartX = leftX + leftW - 13;
+					if (inside(mx, my, heartX, rowY, 13, ROW_H)) {
+						MusicConfig.get().toggleFavorite(fav);
+						return true;
+					}
+					if (inside(mx, my, plusX, rowY, 13, ROW_H) && hybrid != null) {
+						hybrid.addOnlineToQueue(new OnlineMusicProvider.SearchResult(
+								fav.id, fav.providerId, fav.badgeCode, fav.badgeColor,
+								fav.title, fav.artist, fav.url, fav.durationMs));
+						lastQueuedFeedback = "+ Antrian: " + fav.title;
+						queuedFeedbackUntilMs = System.currentTimeMillis() + 2000L;
+						return true;
+					}
+					if (hybrid != null) {
+						hybrid.playFavorite(fav);
+					}
+					return true;
+				}
+			} else if (hybrid != null) {
+				List<OnlineMusicProvider.SearchResult> qItems = hybrid.onlineQueue();
+				if (!qItems.isEmpty() && inside(mx, my, leftX + leftW - 40, bodyY + 2, 38, 12)) {
+					hybrid.clearQueue();
+					playlistScroll = 0;
+					return true;
+				}
+				for (int i = 0; i < visibleRows; i++) {
+					int idx = playlistScroll + i;
+					if (idx >= qItems.size()) break;
+					int rowY = listY + i * ROW_H;
+					if (!inside(mx, my, leftX, rowY, leftW, ROW_H - 2)) continue;
+					if (inside(mx, my, leftX + leftW - 14, rowY, 14, ROW_H)) {
+						hybrid.removeFromQueue(idx);
+						return true;
+					}
+					hybrid.playQueueIndex(idx);
+					return true;
+				}
+			}
 		} else {
 			// Retry button in empty error state
 			if (activeTab == TabMode.ONLINE && retryBtnVisible && inside(mx, my, retryBtnX, retryBtnY, retryBtnW, retryBtnH)) {
@@ -1252,7 +1342,22 @@ public final class MusicExpandedScreen extends Screen {
 					continue;
 				}
 				if (activeTab == TabMode.ONLINE && idx < shownClick.size() && provider instanceof HybridMusicProvider hybrid) {
-					int realIdx = onlineResults.indexOf(shownClick.get(idx));
+					OnlineMusicProvider.SearchResult clickedItem = shownClick.get(idx);
+					int plusX = leftX + leftW - 26;
+					int heartX = leftX + leftW - 13;
+					if (inside(mx, my, heartX, rowY, 13, ROW_H)) {
+						MusicConfig.get().toggleFavorite(new MusicConfig.SavedTrack(
+								clickedItem.id(), clickedItem.providerId(), clickedItem.badgeCode(), clickedItem.badgeColor(),
+								clickedItem.title(), clickedItem.artist(), clickedItem.url(), clickedItem.durationMs()));
+						return true;
+					}
+					if (inside(mx, my, plusX, rowY, 13, ROW_H)) {
+						hybrid.addOnlineToQueue(clickedItem);
+						lastQueuedFeedback = "+ Antrian: " + clickedItem.title();
+						queuedFeedbackUntilMs = System.currentTimeMillis() + 2000L;
+						return true;
+					}
+					int realIdx = onlineResults.indexOf(clickedItem);
 					if (realIdx >= 0) {
 						hybrid.playOnlineResult(realIdx);
 					}
@@ -1393,7 +1498,16 @@ public final class MusicExpandedScreen extends Screen {
 		int localTotal = (MusicManager.get().provider() instanceof HybridMusicProvider hybrid)
 				? hybrid.localPlaylist().size()
 				: MusicManager.get().currentState().playlist().size();
-		int total = activeTab == TabMode.ONLINE ? filteredOnlineResults().size() : localTotal;
+		int total;
+		if (activeTab == TabMode.PLAYLIST) {
+			if (!playlistQueueView) {
+				total = MusicConfig.get().favorites.size();
+			} else {
+				total = (MusicManager.get().provider() instanceof HybridMusicProvider h) ? h.onlineQueue().size() : 0;
+			}
+		} else {
+			total = activeTab == TabMode.ONLINE ? filteredOnlineResults().size() : localTotal;
+		}
 		int maxScroll = Math.max(0, total - MAX_ROWS);
 		if (scrollY < 0) {
 			playlistScroll = Math.min(maxScroll, playlistScroll + 1);
@@ -1464,6 +1578,81 @@ public final class MusicExpandedScreen extends Screen {
 			}
 		}
 		return filtered;
+	}
+
+	private void renderPlaylistLeftPanel(GuiGraphics g, MusicGlassRenderer renderer, MusicManager manager,
+										 int leftX, int bodyY, int bottomY, int mouseX, int mouseY,
+										 int titleColor, int subColor) {
+		HybridMusicProvider hybrid = (manager.provider() instanceof HybridMusicProvider h) ? h : null;
+		int favCount = MusicConfig.get().favorites.size();
+		int qCount = hybrid != null ? hybrid.onlineQueue().size() : 0;
+		int half = (leftW - 4) / 2;
+		renderPillTab(g, leftX, bodyY, half, 16, "♥ Favorit (" + favCount + ")", !playlistQueueView,
+				inside(mouseX, mouseY, leftX, bodyY, half, 16), openAnim);
+		renderPillTab(g, leftX + half + 4, bodyY, half, 16, "+ Antrian (" + qCount + ")", playlistQueueView,
+				inside(mouseX, mouseY, leftX + half + 4, bodyY, half, 16), openAnim);
+
+		int listY = bodyY + 21;
+		int listH = Math.max(ROW_H, bottomY - listY);
+		int visibleRows = Math.max(1, listH / ROW_H);
+		g.enableScissor(leftX, listY, leftX + leftW, listY + listH);
+		TrackState state = manager.currentState();
+
+		if (!playlistQueueView) {
+			List<MusicConfig.SavedTrack> favs = MusicConfig.get().favorites;
+			if (favs.isEmpty()) {
+				g.drawString(font, "Belum ada lagu favorit", leftX + 2, listY + 12, titleColor, false);
+				g.drawString(font, "Klik ♥ di tab Online untuk menyimpan", leftX + 2, listY + 24, subColor, false);
+			} else {
+				for (int i = 0; i < visibleRows; i++) {
+					int idx = playlistScroll + i;
+					if (idx >= favs.size()) break;
+					int rowY = listY + i * ROW_H;
+					MusicConfig.SavedTrack fav = favs.get(idx);
+					boolean active = state.trackId().equals("yt:" + fav.id);
+					boolean hovered = inside(mouseX, mouseY, leftX, rowY, leftW, ROW_H - 2);
+					int bg = active ? 0x55FFFFFF : (hovered ? 0x32FFFFFF : 0x16FFFFFF);
+					GlassRenderer.renderGlassPanelWithColor(g, leftX, rowY, leftW, ROW_H - 2, 6.0f, bg, 0.20f * openAnim);
+
+					Identifier thumb = hybrid != null ? hybrid.onlineThumbnail(fav.id) : null;
+					renderer.renderAlbumArt(g, thumb, leftX + 3, rowY + 2, 18, 4.0f, openAnim);
+					GlassRenderer.renderGlassPanelWithColor(g, leftX + 24, rowY + 11, 18, 9, 3.0f,
+							withAlpha(fav.badgeColor, 0.85f * openAnim), 0.0f);
+					g.drawString(font, fav.badgeCode, leftX + 26, rowY + 12, 0xFFFFFFFF, false);
+					g.drawString(font, trimText((active ? "▶ " : "") + fav.title, leftW - 56), leftX + 25, rowY + 2, titleColor, false);
+					g.drawString(font, trimText(fav.artist, leftW - 76), leftX + 45, rowY + 12, subColor, false);
+
+					g.drawString(font, "+", leftX + leftW - 24, rowY + 6, subColor, false);
+					g.drawString(font, "♥", leftX + leftW - 12, rowY + 6, 0xFFFF4D6D, false);
+				}
+			}
+		} else {
+			List<OnlineMusicProvider.SearchResult> qItems = hybrid != null ? hybrid.onlineQueue() : List.of();
+			if (qItems.isEmpty()) {
+				g.drawString(font, "Antrian kosong", leftX + 2, listY + 12, titleColor, false);
+				g.drawString(font, "Klik + di tab Online untuk menambah", leftX + 2, listY + 24, subColor, false);
+			} else {
+				for (int i = 0; i < visibleRows; i++) {
+					int idx = playlistScroll + i;
+					if (idx >= qItems.size()) break;
+					int rowY = listY + i * ROW_H;
+					OnlineMusicProvider.SearchResult q = qItems.get(idx);
+					boolean hovered = inside(mouseX, mouseY, leftX, rowY, leftW, ROW_H - 2);
+					int bg = hovered ? 0x32FFFFFF : 0x16FFFFFF;
+					GlassRenderer.renderGlassPanelWithColor(g, leftX, rowY, leftW, ROW_H - 2, 6.0f, bg, 0.20f * openAnim);
+
+					Identifier thumb = hybrid != null ? hybrid.onlineThumbnail(q.id()) : null;
+					renderer.renderAlbumArt(g, thumb, leftX + 3, rowY + 2, 18, 4.0f, openAnim);
+					g.drawString(font, trimText((idx + 1) + ". " + q.title(), leftW - 44), leftX + 25, rowY + 2, titleColor, false);
+					g.drawString(font, trimText(q.artist(), leftW - 44), leftX + 25, rowY + 12, subColor, false);
+					g.drawString(font, "×", leftX + leftW - 11, rowY + 6, 0xFFF87171, false);
+				}
+			}
+		}
+		g.disableScissor();
+		if (System.currentTimeMillis() < queuedFeedbackUntilMs && !lastQueuedFeedback.isBlank()) {
+			g.drawString(font, trimText(lastQueuedFeedback, leftW - 6), leftX + 2, bottomY - 10, 0xFF4ADE80, false);
+		}
 	}
 
 	private void renderSourceDropdownPopup(GuiGraphics g, int leftX, int bodyY, int mouseX, int mouseY, int titleColor, int subColor) {
