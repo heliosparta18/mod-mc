@@ -1,0 +1,27 @@
+{
+	"schemaVersion": 1,
+	"id": "clarity-stream",
+	"version": "${version}",
+	"name": "Clarity Stream",
+	"description": "Standalone all-in-one Music Player (Online & Local), Dynamic Lyrics HUD, Stream Live Chat, and SociaBuzz MediaShare overlay.",
+	"authors": [
+		"daffacandi"
+	],
+	"license": "CC0-1.0",
+	"icon": "assets/clarity-stream/icon.png",
+	"environment": "client",
+	"entrypoints": {
+		"main": [
+			"com.daffacandi.claritystream.ClarityStreamMod"
+		],
+		"client": [
+			"com.daffacandi.claritystream.client.ClarityStreamClient"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.17.2",
+		"minecraft": "~1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}
