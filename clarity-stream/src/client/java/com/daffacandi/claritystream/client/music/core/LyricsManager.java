@@ -42,6 +42,15 @@ public final class LyricsManager implements AutoCloseable {
 	private final Map<String, List<LyricLine>> cache = new ConcurrentHashMap<>();
 	private final Map<String, Boolean> inFlight = new ConcurrentHashMap<>();
 
+	// 5-second periodic sync & tempo reconciliation against WATERMeDIA real-time clock
+	private static final long SYNC_CHECK_INTERVAL_MS = 5000L;
+	private String syncedTrackId = "";
+	private long lastSyncCheckWallMs = 0L;
+	private long anchorAudioMs = 0L;
+	private long anchorWallMs = 0L;
+	private long lastObservedStatePosMs = -1L;
+	private long driftCorrectionMs = 0L;
+
 	private LyricsManager() {
 	}
 
@@ -62,6 +71,7 @@ public final class LyricsManager implements AutoCloseable {
 
 	public ActiveLyric resolve(TrackState state) {
 		if (!state.hasTrack()) {
+			syncedTrackId = "";
 			return ActiveLyric.NONE;
 		}
 		String key = state.trackId();
@@ -74,7 +84,48 @@ public final class LyricsManager implements AutoCloseable {
 			return ActiveLyric.NONE;
 		}
 
-		long pos = Math.max(0L, state.positionMs() + MusicConfig.get().lyricOffsetMs);
+		long now = System.currentTimeMillis();
+		long rawPos = Math.max(0L, state.positionMs());
+		if (!key.equals(syncedTrackId)) {
+			syncedTrackId = key;
+			anchorAudioMs = rawPos;
+			anchorWallMs = now;
+			lastSyncCheckWallMs = now;
+			lastObservedStatePosMs = rawPos;
+			driftCorrectionMs = 0L;
+		} else if (!state.playing()) {
+			anchorAudioMs = rawPos;
+			anchorWallMs = now;
+			lastObservedStatePosMs = rawPos;
+		} else {
+			// Detect manual seek immediately
+			if (lastObservedStatePosMs >= 0L && Math.abs(rawPos - lastObservedStatePosMs) > 1200L) {
+				anchorAudioMs = rawPos;
+				anchorWallMs = now;
+				lastSyncCheckWallMs = now;
+				driftCorrectionMs = 0L;
+			}
+			lastObservedStatePosMs = rawPos;
+
+			// Every 5 seconds: reconcile interpolated lyric clock with WATERMeDIA audio position
+			if (now - lastSyncCheckWallMs >= SYNC_CHECK_INTERVAL_MS) {
+				long expectedPos = anchorAudioMs + (now - anchorWallMs);
+				long drift = rawPos - expectedPos;
+				if (Math.abs(drift) > 60L) {
+					driftCorrectionMs = Math.max(-600L, Math.min(600L, drift));
+					anchorAudioMs = rawPos;
+					anchorWallMs = now;
+				} else {
+					driftCorrectionMs = 0L;
+				}
+				lastSyncCheckWallMs = now;
+			}
+		}
+
+		long interpolatedPos = state.playing()
+				? (anchorAudioMs + Math.max(0L, now - anchorWallMs) + (driftCorrectionMs / 2L))
+				: rawPos;
+		long pos = Math.max(0L, interpolatedPos + MusicConfig.get().lyricOffsetMs);
 		int lo = 0;
 		int hi = lines.size() - 1;
 		int activeIdx = -1;
