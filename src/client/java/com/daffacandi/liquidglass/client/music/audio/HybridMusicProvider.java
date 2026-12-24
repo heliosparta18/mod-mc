@@ -45,8 +45,16 @@ public final class HybridMusicProvider implements MusicProvider {
 		});
 	}
 
-	public void searchOnline(String query, Consumer<List<OnlineMusicProvider.SearchResult>> onResults, Consumer<String> onError) {
-		online.search(query, onResults, onError);
+	public void searchOnline(String query, Consumer<List<OnlineMusicProvider.SearchResult>> onPartialResults, Runnable onAllDone) {
+		online.search(query, onPartialResults, onAllDone);
+	}
+
+	public MusicSourceProvider.ProviderStatus onlineProviderStatus(String id) {
+		return online.providerStatus(id);
+	}
+
+	public OnlineSourceFetcher.ProviderInfo onlineProviderInfo(String id) {
+		return online.providerInfo(id);
 	}
 
 	public List<OnlineMusicProvider.SearchResult> onlineResults() {
@@ -64,6 +72,11 @@ public final class HybridMusicProvider implements MusicProvider {
 	@org.jetbrains.annotations.Nullable
 	public net.minecraft.resources.Identifier onlineThumbnail(String videoId) {
 		return online.thumbnailFor(videoId);
+	}
+
+	@org.jetbrains.annotations.Nullable
+	public net.minecraft.resources.Identifier localThumbnail(String trackId) {
+		return local.thumbnailFor(trackId);
 	}
 
 	public void playOnlineResult(int index) {
@@ -85,6 +98,10 @@ public final class HybridMusicProvider implements MusicProvider {
 
 	public boolean isOnlineActive() {
 		return onlineActive;
+	}
+
+	public boolean isBuffering() {
+		return onlineActive && online.isBuffering();
 	}
 
 	private void publishActive() {

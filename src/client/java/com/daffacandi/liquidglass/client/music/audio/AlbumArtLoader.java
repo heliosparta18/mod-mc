@@ -11,9 +11,12 @@ import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
 
 import javax.imageio.ImageIO;
+import java.awt.Graphics2D;
+import java.awt.RenderingHints;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -40,19 +43,128 @@ public final class AlbumArtLoader implements AutoCloseable {
 	private final HttpClient http = HttpClient.newBuilder()
 			.connectTimeout(Duration.ofSeconds(4))
 			.build();
-	private final ExecutorService remoteExecutor = Executors.newSingleThreadExecutor(r -> {
+	private final ExecutorService remoteExecutor = Executors.newFixedThreadPool(2, r -> {
 		Thread t = new Thread(r, "Clarity-Art-Fetcher");
 		t.setDaemon(true);
 		return t;
 	});
 	private final Map<Path, byte[]> remoteCache = new ConcurrentHashMap<>();
 	private final Map<Path, Boolean> inFlight = new ConcurrentHashMap<>();
+	private final Map<Path, Identifier> thumbReady = new ConcurrentHashMap<>();
+	private final Map<Path, DynamicTexture> thumbTextures = new ConcurrentHashMap<>();
+	private final Map<Path, Boolean> thumbInFlight = new ConcurrentHashMap<>();
 
 	@Nullable
 	private Path loadedSource;
 	@Nullable
 	private DynamicTexture activeTexture;
 	private boolean hasRegistered = false;
+
+	@Nullable
+	public Identifier getOrRequestThumbnail(Path audioFile) {
+		if (audioFile == null) {
+			return null;
+		}
+		Identifier cached = thumbReady.get(audioFile);
+		if (cached != null) {
+			return cached;
+		}
+		if (thumbInFlight.putIfAbsent(audioFile, Boolean.TRUE) == null) {
+			remoteExecutor.submit(() -> loadThumbnailAsync(audioFile));
+		}
+		return null;
+	}
+
+	private void loadThumbnailAsync(Path audioFile) {
+		try {
+			byte[] rawImg = null;
+			Path sidecar = resolveCoverPath(audioFile);
+			if (sidecar != null) {
+				rawImg = Files.readAllBytes(sidecar);
+			}
+			if (rawImg == null) {
+				rawImg = extractEmbeddedArtwork(audioFile);
+			}
+			if (rawImg == null) {
+				rawImg = remoteCache.get(audioFile);
+				if (rawImg == null) {
+					fetchRemoteCover(audioFile);
+					rawImg = remoteCache.get(audioFile);
+				}
+			}
+			if (rawImg == null || rawImg.length == 0) {
+				return;
+			}
+			BufferedImage src = ImageIO.read(new ByteArrayInputStream(rawImg));
+			if (src == null) {
+				return;
+			}
+			BufferedImage resized = new BufferedImage(64, 64, BufferedImage.TYPE_INT_ARGB);
+			Graphics2D g2 = resized.createGraphics();
+			g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
+			g2.drawImage(src, 0, 0, 64, 64, null);
+			g2.dispose();
+			ByteArrayOutputStream pngOut = new ByteArrayOutputStream();
+			ImageIO.write(resized, "png", pngOut);
+			NativeImage nativeImg = NativeImage.read(new ByteArrayInputStream(pngOut.toByteArray()));
+			String safeKey = Integer.toHexString(audioFile.toString().hashCode());
+			Identifier texId = LiquidGlassUI.id("music/local_thumb_" + safeKey);
+			Minecraft.getInstance().execute(() -> {
+				try {
+					DynamicTexture dyn = new DynamicTexture(() -> "clarity_local_thumb_" + safeKey, nativeImg);
+					Minecraft.getInstance().getTextureManager().register(texId, dyn);
+					thumbTextures.put(audioFile, dyn);
+					thumbReady.put(audioFile, texId);
+				} catch (Throwable t) {
+					nativeImg.close();
+				}
+			});
+		} catch (Throwable ignored) {
+		} finally {
+			thumbInFlight.remove(audioFile);
+		}
+	}
+
+	@Nullable
+	private static byte[] extractEmbeddedArtwork(Path audioFile) {
+		try {
+			byte[] head;
+			try (InputStream in = Files.newInputStream(audioFile)) {
+				head = in.readNBytes(524288);
+			}
+			if (head.length < 32) {
+				return null;
+			}
+			for (int i = 0; i < head.length - 16; i++) {
+				if ((head[i] & 0xFF) == 0xFF && (head[i + 1] & 0xFF) == 0xD8 && (head[i + 2] & 0xFF) == 0xFF) {
+					for (int j = i + 4; j < head.length - 1; j++) {
+						if ((head[j] & 0xFF) == 0xFF && (head[j + 1] & 0xFF) == 0xD9) {
+							int len = (j + 2) - i;
+							if (len > 256) {
+								byte[] out = new byte[len];
+								System.arraycopy(head, i, out, 0, len);
+								return out;
+							}
+						}
+					}
+				} else if ((head[i] & 0xFF) == 0x89 && head[i + 1] == 0x50 && head[i + 2] == 0x4E && head[i + 3] == 0x47
+						&& head[i + 4] == 0x0D && head[i + 5] == 0x0A && head[i + 6] == 0x1A && head[i + 7] == 0x0A) {
+					for (int j = i + 8; j < head.length - 8; j++) {
+						if (head[j] == 0x49 && head[j + 1] == 0x45 && head[j + 2] == 0x4E && head[j + 3] == 0x44) {
+							int len = (j + 8) - i;
+							if (len > 256) {
+								byte[] out = new byte[len];
+								System.arraycopy(head, i, out, 0, len);
+								return out;
+							}
+						}
+					}
+				}
+			}
+		} catch (Throwable ignored) {
+		}
+		return null;
+	}
 
 	@Nullable
 	public Identifier loadForTrack(Path audioFile) {
@@ -217,7 +329,15 @@ public final class AlbumArtLoader implements AutoCloseable {
 	public void close() {
 		remoteCache.clear();
 		inFlight.clear();
+		thumbReady.clear();
+		thumbInFlight.clear();
 		remoteExecutor.shutdownNow();
 		clearOnRenderThread();
+		Minecraft.getInstance().execute(() -> {
+			for (DynamicTexture tex : thumbTextures.values()) {
+				tex.close();
+			}
+			thumbTextures.clear();
+		});
 	}
 }

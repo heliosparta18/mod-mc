@@ -59,43 +59,61 @@ public final class SociaBuzzOverlay {
 		Font font = mc.font;
 		GlassConfig glassCfg = GlassConfig.get();
 		MusicGlassRenderer renderer = MusicManager.get().renderer();
-		int py = MusicConfig.get().showLyrics ? 36 : 12;
+		MusicConfig mCfg = MusicConfig.get();
+		int alertY = mCfg.showLyrics ? 36 : 12;
+		int alertH = 0;
 
-		if (mediaActive && hasFrame) {
-			int vw = SociaBuzzManager.VIDEO_W;
-			int vh = SociaBuzzManager.VIDEO_H;
-			int boxW = vw + 12;
-			int boxH = vh + (alert != null ? 32 : 12);
+		if (alert != null) {
+			String title = alert.amountText() + " dari " + alert.supporter();
+			String msg = alert.message();
+			int maxW = Math.min(280, g.guiWidth() - 32);
+			title = trim(font, title, maxW - 20);
+			msg = trim(font, msg, maxW - 20);
+
+			int boxW = Math.max(150, Math.min(maxW, Math.max(font.width(title), font.width(msg)) + 26));
+			alertH = msg.isEmpty() ? 24 : 36;
 			int px = (g.guiWidth() - boxW) / 2;
 
-			renderer.renderPanel(g, px, py, boxW, boxH, animatedAlpha * 0.95f, 12.0f, glassCfg);
-			renderer.renderRoundedTexture(g, VIDEO_TEX_ID, px + 6, py + 6, vw, vh, 8.0f, animatedAlpha);
-
-			if (alert != null) {
-				String title = trim(font, alert.supporter() + " • " + alert.amountText(), boxW - 16);
-				g.drawString(font, title, px + (boxW - font.width(title)) / 2, py + vh + 11,
-						withAlpha(0xFF4ADE80, animatedAlpha), true);
+			renderer.renderPanel(g, px, alertY, boxW, alertH, animatedAlpha * 0.95f, 10.0f, glassCfg);
+			g.drawString(font, title, px + (boxW - font.width(title)) / 2, alertY + 7, withAlpha(0xFF4ADE80, animatedAlpha), true);
+			if (!msg.isEmpty()) {
+				g.drawString(font, msg, px + (boxW - font.width(msg)) / 2, alertY + 20, withAlpha(0xFFF8FAFC, animatedAlpha), false);
 			}
-			return;
 		}
 
-		if (alert == null) {
-			return;
-		}
-		String title = alert.supporter() + " • " + alert.amountText();
-		String msg = alert.message();
-		int maxW = Math.min(280, g.guiWidth() - 32);
-		title = trim(font, title, maxW - 20);
-		msg = trim(font, msg, maxW - 20);
+		if (mediaActive && hasFrame) {
+			int vw = Math.round(SociaBuzzManager.VIDEO_W * mCfg.mediaScale);
+			int vh = Math.round(SociaBuzzManager.VIDEO_H * mCfg.mediaScale);
+			int boxW = vw + 14;
+			String header = alert != null ? (alert.amountText() + " dari " + alert.supporter()) : "MediaShare Live";
+			String msg = alert != null ? alert.message() : "";
+			String videoTitle = sb.activeMediaTitle();
 
-		int boxW = Math.max(150, Math.min(maxW, Math.max(font.width(title), font.width(msg)) + 26));
-		int boxH = msg.isEmpty() ? 24 : 36;
-		int px = (g.guiWidth() - boxW) / 2;
+			int textH = 14 + (msg.isEmpty() ? 0 : 11) + (videoTitle.isEmpty() ? 0 : 11);
+			int boxH = vh + 12 + textH;
+			int mediaY = alert != null ? alertY + alertH + 6 : alertY;
+			int px = switch (mCfg.mediaPosition) {
+				case TOP_LEFT -> 12;
+				case TOP_RIGHT -> Math.max(12, g.guiWidth() - boxW - 12);
+				case TOP_CENTER -> (g.guiWidth() - boxW) / 2;
+			};
 
-		renderer.renderPanel(g, px, py, boxW, boxH, animatedAlpha * 0.95f, 10.0f, glassCfg);
-		g.drawString(font, title, px + (boxW - font.width(title)) / 2, py + 7, withAlpha(0xFF4ADE80, animatedAlpha), true);
-		if (!msg.isEmpty()) {
-			g.drawString(font, msg, px + (boxW - font.width(msg)) / 2, py + 20, withAlpha(0xFFF8FAFC, animatedAlpha), false);
+			renderer.renderPanel(g, px, mediaY, boxW, boxH, animatedAlpha * 0.95f, 12.0f, glassCfg);
+			renderer.renderRoundedTexture(g, VIDEO_TEX_ID, px + 7, mediaY + 6, vw, vh, 8.0f, animatedAlpha);
+
+			int ty = mediaY + vh + 11;
+			String hTrim = trim(font, header, boxW - 16);
+			g.drawString(font, hTrim, px + (boxW - font.width(hTrim)) / 2, ty, withAlpha(0xFFFACC15, animatedAlpha), true);
+			ty += 11;
+			if (!msg.isEmpty()) {
+				String mTrim = trim(font, msg, boxW - 16);
+				g.drawString(font, mTrim, px + (boxW - font.width(mTrim)) / 2, ty, withAlpha(0xFFF8FAFC, animatedAlpha), false);
+				ty += 11;
+			}
+			if (!videoTitle.isEmpty()) {
+				String vTrim = trim(font, videoTitle, boxW - 16);
+				g.drawString(font, vTrim, px + 8, ty, withAlpha(0xFF94A3B8, animatedAlpha), false);
+			}
 		}
 	}
 

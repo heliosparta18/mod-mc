@@ -74,13 +74,17 @@ public final class LyricsManager implements AutoCloseable {
 			return ActiveLyric.NONE;
 		}
 
-		long pos = state.positionMs();
+		long pos = Math.max(0L, state.positionMs() + MusicConfig.get().lyricOffsetMs);
+		int lo = 0;
+		int hi = lines.size() - 1;
 		int activeIdx = -1;
-		for (int i = 0; i < lines.size(); i++) {
-			if (lines.get(i).timeMs() <= pos) {
-				activeIdx = i;
+		while (lo <= hi) {
+			int mid = (lo + hi) >>> 1;
+			if (lines.get(mid).timeMs() <= pos) {
+				activeIdx = mid;
+				lo = mid + 1;
 			} else {
-				break;
+				hi = mid - 1;
 			}
 		}
 		if (activeIdx < 0) {

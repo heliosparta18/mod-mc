@@ -8,13 +8,16 @@ import org.jetbrains.annotations.Nullable;
 import org.lwjgl.stb.STBVorbis;
 import org.lwjgl.stb.STBVorbisInfo;
 import org.lwjgl.system.MemoryStack;
+import org.lwjgl.system.MemoryUtil;
 
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioInputStream;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.FloatControl;
 import javax.sound.sampled.SourceDataLine;
+import java.io.BufferedInputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.IntBuffer;
 import java.nio.ShortBuffer;
 import java.nio.file.Files;
@@ -129,6 +132,19 @@ public final class LocalMusicProvider implements MusicProvider {
 		executor.submit(this::scanLibrary);
 	}
 
+	@Nullable
+	public Identifier thumbnailFor(String trackId) {
+		if (trackId == null || trackId.isBlank()) {
+			return null;
+		}
+		for (TrackEntry e : library) {
+			if (e.id().equals(trackId)) {
+				return artLoader.getOrRequestThumbnail(e.path());
+			}
+		}
+		return null;
+	}
+
 	@Override
 	public void close() {
 		running.set(false);
@@ -164,19 +180,26 @@ public final class LocalMusicProvider implements MusicProvider {
 		if (lower.endsWith(".ogg")) {
 			return streamOgg(entry, idx, art);
 		}
-		return streamWav(entry, idx, art);
+		if (lower.endsWith(".wav")) {
+			return streamWav(entry, idx, art);
+		}
+		return streamViaFfmpeg(entry, idx, art);
 	}
 
 	private boolean streamOgg(TrackEntry entry, int idx, @Nullable Identifier art) {
 		long handle = 0L;
+		ByteBuffer oggMem = null;
 		SourceDataLine line = null;
 		try (MemoryStack stack = MemoryStack.stackPush()) {
+			byte[] rawBytes = Files.readAllBytes(entry.path());
+			oggMem = MemoryUtil.memAlloc(rawBytes.length);
+			oggMem.put(rawBytes).flip();
 			IntBuffer error = stack.mallocInt(1);
-			handle = STBVorbis.stb_vorbis_open_filename(entry.path().toAbsolutePath().toString(), error, null);
+			handle = STBVorbis.stb_vorbis_open_memory(oggMem, error, null);
 			if (handle == 0L) {
-				publishError(entry, idx, art, "Failed to decode OGG (code " + error.get(0) + ")");
-				sleepQuietly(500L);
-				return true;
+				playing.set(false);
+				publishError(entry, idx, art, "Gagal memutar OGG (kode " + error.get(0) + ")");
+				return false;
 			}
 
 			STBVorbisInfo info = STBVorbisInfo.malloc(stack);
@@ -263,7 +286,105 @@ public final class LocalMusicProvider implements MusicProvider {
 			if (handle != 0L) {
 				STBVorbis.stb_vorbis_close(handle);
 			}
+			if (oggMem != null) {
+				MemoryUtil.memFree(oggMem);
+			}
 		}
+	}
+
+	private boolean streamViaFfmpeg(TrackEntry entry, int idx, @Nullable Identifier art) {
+		String ffmpeg = findFfmpeg();
+		if (ffmpeg == null) {
+			playing.set(false);
+			publishError(entry, idx, art, "Gagal memutar: format tidak didukung (perlu ffmpeg)");
+			return false;
+		}
+		SourceDataLine line = null;
+		Process ff = null;
+		try {
+			ff = new ProcessBuilder(
+					ffmpeg, "-hide_banner", "-loglevel", "error",
+					"-i", entry.path().toAbsolutePath().toString(),
+					"-vn", "-f", "s16le", "-acodec", "pcm_s16le", "-ar", "44100", "-ac", "2", "pipe:1"
+			).start();
+			AudioFormat fmt = new AudioFormat(44100, 16, 2, true, false);
+			line = AudioSystem.getSourceDataLine(fmt);
+			line.open(fmt, 8192);
+			line.start();
+			activeLine = line;
+
+			byte[] buf = new byte[4096];
+			long bytesWritten = 0L;
+			try (BufferedInputStream in = new BufferedInputStream(ff.getInputStream(), 16384)) {
+				while (running.get() && !advanceRequested.get()) {
+					if (!playing.get()) {
+						MusicManager.get().clearWaveLevels();
+						sleepQuietly(25L);
+						continue;
+					}
+					int r = in.read(buf, 0, buf.length);
+					if (r < 0) {
+						break;
+					}
+					if (r > 0) {
+						dsp.processPcm16(buf, r, 2, 44100);
+						pushWaveFromPcmBytes(buf, r);
+						applyLineVolume(line, volume);
+						line.write(buf, 0, r);
+						bytesWritten += r;
+						long posMs = (bytesWritten * 1000L) / 176400L;
+						publishState(entry, idx, posMs, 0L, art);
+					}
+				}
+			}
+			if (bytesWritten == 0L && !advanceRequested.get()) {
+				playing.set(false);
+				publishError(entry, idx, art, "Gagal memutar: format tidak didukung");
+				return false;
+			}
+			if (!advanceRequested.get() && running.get()) {
+				line.drain();
+			}
+			return true;
+		} catch (Throwable t) {
+			playing.set(false);
+			publishError(entry, idx, art, "Gagal memutar: " + entry.id());
+			return false;
+		} finally {
+			activeLine = null;
+			if (line != null) {
+				try {
+					line.stop();
+					line.flush();
+					line.close();
+				} catch (Throwable ignored) {
+				}
+			}
+			if (ff != null) {
+				ff.destroyForcibly();
+			}
+		}
+	}
+
+	@Nullable
+	private static String findFfmpeg() {
+		String localAppData = System.getenv("LOCALAPPDATA");
+		if (localAppData != null) {
+			Path root = Path.of(localAppData, "ffmpeg");
+			if (Files.isDirectory(root)) {
+				try (Stream<Path> walk = Files.walk(root, 4)) {
+					Path found = walk.filter(Files::isRegularFile)
+							.filter(p -> p.getFileName().toString().equalsIgnoreCase("ffmpeg.exe"))
+							.findFirst()
+							.orElse(null);
+					if (found != null) {
+						return found.toAbsolutePath().toString();
+					}
+				} catch (Throwable ignored) {
+				}
+			}
+		}
+		return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "ffmpeg.exe" : "ffmpeg";
 	}
 
 	private boolean streamWav(TrackEntry entry, int idx, @Nullable Identifier art) {
@@ -345,7 +466,8 @@ public final class LocalMusicProvider implements MusicProvider {
 				walk.filter(Files::isRegularFile)
 						.filter(p -> {
 							String n = p.getFileName().toString().toLowerCase(Locale.ROOT);
-							return n.endsWith(".ogg") || n.endsWith(".wav");
+							return n.endsWith(".ogg") || n.endsWith(".wav")
+									|| n.endsWith(".mp3") || n.endsWith(".flac") || n.endsWith(".m4a");
 						})
 						.sorted(Comparator.comparing(p -> p.getFileName().toString().toLowerCase(Locale.ROOT)))
 						.forEach(p -> found.add(parseTrackEntry(p)));

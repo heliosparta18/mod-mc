@@ -2,66 +2,54 @@ package com.daffacandi.liquidglass.client.music.audio;
 
 import com.daffacandi.liquidglass.client.music.core.MusicManager;
 import com.daffacandi.liquidglass.client.music.core.TrackState;
-import com.google.gson.Gson;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
 import net.minecraft.resources.Identifier;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.sound.sampled.AudioFormat;
 import javax.sound.sampled.AudioSystem;
 import javax.sound.sampled.FloatControl;
 import javax.sound.sampled.SourceDataLine;
 import java.io.BufferedInputStream;
-import java.net.URI;
-import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.Duration;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
 /**
- * Fast online music provider powered by Audius Open REST API (discoveryprovider.audius.co).
- * Streams directly via ffmpeg without yt-dlp startup overhead.
+ * Multi-provider online music engine with progressive search,
+ * strict FFmpeg CRLF headers, 4.5s playback watchdog, and smart auto-fallback.
  */
 public final class OnlineMusicProvider implements MusicProvider {
-	private static final Gson GSON = new Gson();
-	private static final String AUDIUS_BASE = "https://discoveryprovider.audius.co/v1";
-	private static final String APP_NAME = "ClarityMod";
+	private static final Logger LOGGER = LoggerFactory.getLogger("ClarityAudio");
 	private static final int CHUNK_BYTES = 8192;
 
-	private final HttpClient http = HttpClient.newBuilder()
-			.connectTimeout(Duration.ofSeconds(6))
-			.followRedirects(HttpClient.Redirect.NORMAL)
-			.build();
-
-	private final ExecutorService searchExecutor = Executors.newSingleThreadExecutor(r -> {
-		Thread t = new Thread(r, "Clarity-Audius-Search");
-		t.setDaemon(true);
-		return t;
-	});
 	private final ExecutorService streamExecutor = Executors.newSingleThreadExecutor(r -> {
-		Thread t = new Thread(r, "Clarity-Audius-Stream");
+		Thread t = new Thread(r, "Clarity-Online-Stream");
 		t.setDaemon(true);
 		t.setPriority(Thread.MAX_PRIORITY - 1);
 		return t;
 	});
-	private final ExecutorService prefetchExecutor = Executors.newFixedThreadPool(3, r -> {
-		Thread t = new Thread(r, "Clarity-Audius-Prefetch");
+	private final ScheduledExecutorService watchdogExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+		Thread t = new Thread(r, "Clarity-Online-Watchdog");
 		t.setDaemon(true);
 		return t;
 	});
@@ -72,8 +60,9 @@ public final class OnlineMusicProvider implements MusicProvider {
 	private final AtomicLong playbackGen = new AtomicLong(0L);
 	private final float[] waveScratch = new float[12];
 	private final ThumbnailCache thumbnails = new ThumbnailCache();
+	private final OnlineSourceFetcher fetcher = new OnlineSourceFetcher();
 	private final Map<String, String> artworkUrls = new ConcurrentHashMap<>();
-	private final Map<String, String> directStreamUrls = new ConcurrentHashMap<>();
+	private final Map<String, MusicSourceProvider.TrackCandidate> candidateMap = new ConcurrentHashMap<>();
 	private final AudioDspProcessor dsp = new AudioDspProcessor();
 
 	private volatile float volume = 0.75f;
@@ -81,12 +70,25 @@ public final class OnlineMusicProvider implements MusicProvider {
 	private volatile List<SearchResult> results = List.of();
 	private volatile List<TrackState.TrackSummary> summaryCache = List.of();
 	private volatile int currentIndex = -1;
+	private volatile boolean buffering = false;
+	private volatile long errorExpiresAtMs = 0L;
+	@Nullable
+	private volatile String lastError;
 	@Nullable
 	private volatile Process activeFfmpeg;
 	@Nullable
 	private volatile SourceDataLine activeLine;
 
-	public record SearchResult(String id, String title, String artist, String url, long durationMs) {
+	public record SearchResult(String id, String providerId, String badgeCode, int badgeColor,
+							   String title, String artist, String url, long durationMs) {
+	}
+
+	public MusicSourceProvider.ProviderStatus providerStatus(String providerId) {
+		return fetcher.statusOf(providerId);
+	}
+
+	public OnlineSourceFetcher.ProviderInfo providerInfo(String providerId) {
+		return fetcher.infoOf(providerId);
 	}
 
 	@Override
@@ -106,75 +108,42 @@ public final class OnlineMusicProvider implements MusicProvider {
 		return thumbnails.getOrRequest(trackId, artworkUrls.get(trackId));
 	}
 
-	private void loadTrending() {
-		fetchTracks(AUDIUS_BASE + "/tracks/trending?limit=25&app_name=" + APP_NAME, res -> {}, err -> {});
+	public boolean isBuffering() {
+		return buffering;
 	}
 
-	public void search(String query, Consumer<List<SearchResult>> onResults, Consumer<String> onError) {
+	private void loadTrending() {
+		long sid = fetcher.nextSearchId();
+		fetcher.loadTrendingProgressive(sid, list -> applyCandidates(list, res -> {}), () -> {});
+	}
+
+	public void search(String query, Consumer<List<SearchResult>> onPartialResults, Runnable onAllDone) {
 		if (query == null || query.isBlank()) {
+			onAllDone.run();
 			return;
 		}
-		String url = AUDIUS_BASE + "/tracks/search?query="
-				+ URLEncoder.encode(query.trim(), StandardCharsets.UTF_8)
-				+ "&limit=25&app_name=" + APP_NAME;
-		fetchTracks(url, onResults, onError);
+		long sid = fetcher.nextSearchId();
+		fetcher.searchProgressive(query.trim(), sid, list -> applyCandidates(list, onPartialResults), onAllDone);
 	}
 
-	private void fetchTracks(String url, Consumer<List<SearchResult>> onResults, Consumer<String> onError) {
-		searchExecutor.submit(() -> {
-			try {
-				HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-						.timeout(Duration.ofSeconds(8))
-						.header("Accept", "application/json")
-						.GET()
-						.build();
-				HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
-				if (resp.statusCode() != 200) {
-					onError.accept("HTTP " + resp.statusCode());
-					return;
-				}
-				JsonObject root = GSON.fromJson(resp.body(), JsonObject.class);
-				List<SearchResult> parsed = new ArrayList<>();
-				if (root != null && root.has("data") && root.get("data").isJsonArray()) {
-					JsonArray arr = root.getAsJsonArray("data");
-					for (JsonElement el : arr) {
-						if (!el.isJsonObject()) continue;
-						JsonObject o = el.getAsJsonObject();
-						String id = optStr(o, "id", "");
-						String title = optStr(o, "title", "Unknown");
-						String artist = "Audius";
-						if (o.has("user") && o.get("user").isJsonObject()) {
-							artist = optStr(o.getAsJsonObject("user"), "name", "Audius");
-						}
-						if (o.has("artwork") && o.get("artwork").isJsonObject()) {
-							JsonObject art = o.getAsJsonObject("artwork");
-							String artUrl = optStr(art, "480x480", optStr(art, "150x150", ""));
-							if (!artUrl.isEmpty() && !id.isEmpty()) {
-								artworkUrls.put(id, artUrl);
-								thumbnails.getOrRequest(id, artUrl);
-							}
-						}
-						long durMs = o.has("duration") && !o.get("duration").isJsonNull()
-								? Math.round(o.get("duration").getAsDouble() * 1000.0)
-								: 0L;
-						if (!id.isEmpty()) {
-							String streamUrl = AUDIUS_BASE + "/tracks/" + id + "/stream?app_name=" + APP_NAME;
-							parsed.add(new SearchResult(id, title, artist, streamUrl, durMs));
-						}
-					}
-				}
-				List<TrackState.TrackSummary> summaries = new ArrayList<>(parsed.size());
-				for (SearchResult r : parsed) {
-					summaries.add(new TrackState.TrackSummary("yt:" + r.id(), r.title(), r.artist(), r.durationMs()));
-				}
-				this.summaryCache = List.copyOf(summaries);
-				this.results = List.copyOf(parsed);
-				onResults.accept(this.results);
-				prefetchRedirectUrls(this.results);
-			} catch (Throwable t) {
-				onError.accept(t.getMessage() == null ? "Search failed" : t.getMessage());
+	private void applyCandidates(List<MusicSourceProvider.TrackCandidate> list, Consumer<List<SearchResult>> onResults) {
+		List<SearchResult> parsed = new ArrayList<>(list.size());
+		List<TrackState.TrackSummary> summaries = new ArrayList<>(list.size());
+		for (MusicSourceProvider.TrackCandidate c : list) {
+			String uid = c.badgeCode() + "_" + c.id();
+			candidateMap.put(uid, c);
+			if (c.artworkUrl() != null && !c.artworkUrl().isBlank()) {
+				artworkUrls.put(uid, c.artworkUrl());
+				thumbnails.getOrRequest(uid, c.artworkUrl());
 			}
-		});
+			parsed.add(new SearchResult(uid, c.providerId(), c.badgeCode(), c.badgeColor(),
+					c.title(), c.artist(), c.pageOrStreamUrl(), c.durationMs()));
+			summaries.add(new TrackState.TrackSummary("yt:" + uid, c.title(), c.artist(), c.durationMs()));
+		}
+		this.summaryCache = List.copyOf(summaries);
+		this.results = List.copyOf(parsed);
+		onResults.accept(this.results);
+		fetcher.preResolveTop(list);
 	}
 
 	public void playIndex(int index) {
@@ -184,6 +153,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 		currentIndex = index;
 		long gen = playbackGen.incrementAndGet();
 		stopCurrentStream();
+		buffering = true;
 		playing.set(true);
 		SearchResult item = results.get(index);
 		publishState(item, index, 0L, null);
@@ -192,6 +162,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 
 	public void stopPlayback() {
 		playbackGen.incrementAndGet();
+		buffering = false;
 		playing.set(false);
 		stopCurrentStream();
 	}
@@ -244,43 +215,16 @@ public final class OnlineMusicProvider implements MusicProvider {
 		loadTrending();
 	}
 
-	private void prefetchRedirectUrls(List<SearchResult> list) {
-		int limit = Math.min(5, list.size());
-		for (int i = 0; i < limit; i++) {
-			SearchResult item = list.get(i);
-			if (directStreamUrls.containsKey(item.id())) {
-				continue;
-			}
-			prefetchExecutor.submit(() -> {
-				if (!active.get()) {
-					return;
-				}
-				try {
-					HttpRequest req = HttpRequest.newBuilder(URI.create(item.url()))
-							.timeout(Duration.ofSeconds(5))
-							.header("Range", "bytes=0-0")
-							.GET()
-							.build();
-					HttpResponse<Void> resp = http.send(req, HttpResponse.BodyHandlers.discarding());
-					if (resp.statusCode() >= 200 && resp.statusCode() < 400) {
-						directStreamUrls.put(item.id(), resp.uri().toString());
-					}
-				} catch (Throwable ignored) {
-				}
-			});
-		}
-	}
-
 	@Override
 	public void close() {
 		active.set(false);
 		playing.set(false);
 		stopCurrentStream();
+		fetcher.close();
 		artworkUrls.clear();
-		directStreamUrls.clear();
-		searchExecutor.shutdownNow();
+		candidateMap.clear();
+		watchdogExecutor.shutdownNow();
 		streamExecutor.shutdownNow();
-		prefetchExecutor.shutdownNow();
 		thumbnails.close();
 	}
 
@@ -310,37 +254,127 @@ public final class OnlineMusicProvider implements MusicProvider {
 		stopTrack.set(false);
 		String ffmpeg = findFfmpeg();
 		if (ffmpeg == null) {
-			publishState(item, idx, 0L, "ffmpeg missing");
+			buffering = false;
+			setError("ffmpeg tidak ditemukan");
+			publishState(item, idx, 0L, lastError);
 			return;
 		}
 
-		publishState(item, idx, startOffsetMs, null);
+		MusicSourceProvider.TrackCandidate primary = candidateMap.get(item.id());
+		if (primary == null) {
+			if (tryPlayResolved(item, idx, gen, startOffsetMs, ffmpeg,
+					new MusicSourceProvider.ResolvedStream(item.url(), Map.of(), true), item.badgeCode())) {
+				return;
+			}
+			buffering = false;
+			setError("Stream gagal dimuat");
+			publishState(item, idx, 0L, lastError);
+			return;
+		}
+
+		String primaryFailReason = "Unknown";
+		try {
+			MusicSourceProvider.ResolvedStream resolved = fetcher.resolveStream(primary);
+			if (resolved != null && tryPlayResolved(item, idx, gen, startOffsetMs, ffmpeg, resolved, primary.badgeCode())) {
+				return;
+			}
+			primaryFailReason = "Stream empty/timeout";
+		} catch (Exception e) {
+			primaryFailReason = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+		}
+		LOGGER.error("[ClarityAudio][FAIL] Provider={}, Track='{}', Reason={}", primary.badgeCode(), item.title(), primaryFailReason);
+
+		if (stopTrack.get() || gen != playbackGen.get() || !active.get()) {
+			return;
+		}
+
+		// Smart Auto-Fallback: 1) check already-loaded results in memory, 2) quick-lookup healthy providers
+		String[] fallbackOrder = { "js", "sc", "au", "bl" };
+		String normTitle = item.title().toLowerCase(Locale.ROOT).trim();
+		for (String altId : fallbackOrder) {
+			if (altId.equals(primary.providerId()) || stopTrack.get() || gen != playbackGen.get() || !active.get()) {
+				continue;
+			}
+			MusicSourceProvider.TrackCandidate memMatch = null;
+			for (MusicSourceProvider.TrackCandidate cand : candidateMap.values()) {
+				if (altId.equals(cand.providerId()) && cand.title().toLowerCase(Locale.ROOT).contains(normTitle)) {
+					memMatch = cand;
+					break;
+				}
+			}
+			try {
+				if (memMatch == null) {
+					List<MusicSourceProvider.TrackCandidate> found = fetcher.searchSingle(altId, (item.title() + " " + item.artist()).trim());
+					if (!found.isEmpty()) memMatch = found.get(0);
+				}
+				if (memMatch != null) {
+					setError(primary.badgeCode() + " gagal -> Beralih ke [" + memMatch.badgeCode() + "]");
+					publishState(item, idx, 0L, lastError);
+					MusicSourceProvider.ResolvedStream altStream = fetcher.resolveStream(memMatch);
+					if (altStream != null && tryPlayResolved(item, idx, gen, startOffsetMs, ffmpeg, altStream, memMatch.badgeCode())) {
+						return;
+					}
+				}
+			} catch (Exception ex) {
+				LOGGER.error("[ClarityAudio][FAIL] Fallback Provider={}, Reason={}", altId.toUpperCase(Locale.ROOT), ex.getMessage());
+			}
+		}
+
+		if (!stopTrack.get() && gen == playbackGen.get()) {
+			buffering = false;
+			setError("Gagal memuat (" + primary.badgeCode() + ": " + trimErr(primaryFailReason) + ")");
+			publishState(item, idx, 0L, lastError);
+		}
+	}
+
+	private boolean tryPlayResolved(SearchResult item, int idx, long gen, long startOffsetMs,
+									String ffmpeg, MusicSourceProvider.ResolvedStream audio, String badge) {
 		SourceDataLine line = null;
 		Process ff = null;
+		ScheduledFuture<?> watchdog = null;
+		final AtomicBoolean firstFrameSeen = new AtomicBoolean(false);
+		final Deque<String> stderrLines = new ArrayDeque<>(10);
+		long baseBytes = (startOffsetMs * 44100L * 4L) / 1000L;
+		long bytesReadThisRun = 0L;
+
 		try {
 			List<String> cmd = new ArrayList<>();
 			cmd.add(ffmpeg);
 			cmd.add("-hide_banner");
 			cmd.add("-loglevel");
 			cmd.add("error");
+			if (audio.httpHeaders() != null && !audio.httpHeaders().isEmpty()) {
+				StringBuilder hdr = new StringBuilder();
+				for (Map.Entry<String, String> e : audio.httpHeaders().entrySet()) {
+					if (e.getKey() != null && e.getValue() != null) {
+						hdr.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
+					}
+				}
+				if (!hdr.isEmpty()) {
+					cmd.add("-headers");
+					cmd.add(hdr.toString());
+				}
+			}
+			if (audio.needsReconnect()) {
+				cmd.add("-reconnect");
+				cmd.add("1");
+				cmd.add("-reconnect_streamed");
+				cmd.add("1");
+				cmd.add("-reconnect_delay_max");
+				cmd.add("2");
+			}
 			cmd.add("-rw_timeout");
-			cmd.add("8000000");
+			cmd.add("5000000");
 			cmd.add("-analyzeduration");
-			cmd.add("0");
+			cmd.add("500000");
 			cmd.add("-probesize");
-			cmd.add("8192");
-			cmd.add("-reconnect");
-			cmd.add("1");
-			cmd.add("-reconnect_streamed");
-			cmd.add("1");
-			cmd.add("-reconnect_delay_max");
-			cmd.add("2");
+			cmd.add("500000");
 			if (startOffsetMs > 0L) {
 				cmd.add("-ss");
-				cmd.add(String.format(java.util.Locale.ROOT, "%.2f", startOffsetMs / 1000.0));
+				cmd.add(String.format(Locale.ROOT, "%.2f", startOffsetMs / 1000.0));
 			}
 			cmd.add("-i");
-			cmd.add(directStreamUrls.getOrDefault(item.id(), item.url()));
+			cmd.add(audio.url());
 			cmd.add("-f");
 			cmd.add("s16le");
 			cmd.add("-acodec");
@@ -351,31 +385,56 @@ public final class OnlineMusicProvider implements MusicProvider {
 			cmd.add("2");
 			cmd.add("pipe:1");
 
-			ProcessBuilder ffPb = new ProcessBuilder(cmd);
-			ff = ffPb.start();
+			ff = new ProcessBuilder(cmd).start();
 			activeFfmpeg = ff;
+			final Process runningFf = ff;
+			Thread errReader = new Thread(() -> {
+				try (BufferedReader br = new BufferedReader(new InputStreamReader(runningFf.getErrorStream(), StandardCharsets.UTF_8))) {
+					String l;
+					while ((l = br.readLine()) != null) {
+						synchronized (stderrLines) {
+							if (stderrLines.size() >= 10) stderrLines.removeFirst();
+							stderrLines.addLast(l);
+						}
+					}
+				} catch (Exception ignored) {
+				}
+			}, "Clarity-FFmpeg-Stderr");
+			errReader.setDaemon(true);
+			errReader.start();
+
+			// 4.5s Playback Watchdog
+			watchdog = watchdogExecutor.schedule(() -> {
+				if (!firstFrameSeen.get() && !stopTrack.get() && gen == playbackGen.get()) {
+					LOGGER.error("[ClarityAudio][FAIL] Provider={}, Reason=Watchdog timeout (>4.5s no PCM frame)", badge);
+					runningFf.destroyForcibly();
+				}
+			}, 4500L, TimeUnit.MILLISECONDS);
 
 			AudioFormat pcmFormat = new AudioFormat(44100, 16, 2, true, false);
 			line = AudioSystem.getSourceDataLine(pcmFormat);
-			line.open(pcmFormat, 176400);
+			line.open(pcmFormat, 8192);
 			line.start();
 			activeLine = line;
 
 			byte[] buf = new byte[CHUNK_BYTES];
-			long bytesPlayed = (startOffsetMs * 44100L * 4L) / 1000L;
 			long lastPublishMs = 0L;
 			float lastVol = -1.0f;
 
-			try (BufferedInputStream in = new BufferedInputStream(ff.getInputStream(), 262144)) {
+			try (BufferedInputStream in = new BufferedInputStream(ff.getInputStream(), 65536)) {
 				while (active.get() && !stopTrack.get() && gen == playbackGen.get()) {
 					if (Math.abs(volume - lastVol) > 0.005f) {
 						applyLineVolume(line, volume);
 						lastVol = volume;
 					}
 					long nowMs = System.currentTimeMillis();
-					if (nowMs - lastPublishMs >= 100L) {
-						long posMs = (bytesPlayed * 1000L) / (44100L * 4L);
-						publishState(item, idx, posMs, null);
+					if (nowMs - lastPublishMs >= 100L && bytesReadThisRun > 0L) {
+						buffering = false;
+						if (lastError != null && System.currentTimeMillis() > errorExpiresAtMs) {
+							lastError = null;
+						}
+						long posMs = ((baseBytes + bytesReadThisRun) * 1000L) / (44100L * 4L);
+						publishState(item, idx, posMs, lastError);
 						lastPublishMs = nowMs;
 					}
 
@@ -388,27 +447,45 @@ public final class OnlineMusicProvider implements MusicProvider {
 					int read = in.read(buf, 0, buf.length);
 					if (read < 0) {
 						MusicManager.get().clearWaveLevels();
+						if (bytesReadThisRun == 0L) {
+							String errDetail;
+							synchronized (stderrLines) {
+								errDetail = String.join(" | ", stderrLines);
+							}
+							LOGGER.error("[ClarityAudio][FAIL] Provider={}, Reason={}", badge, errDetail.isEmpty() ? "EOF before audio" : errDetail);
+							return false;
+						}
 						line.drain();
-						if (active.get() && !stopTrack.get() && gen == playbackGen.get() && bytesPlayed > 0L) {
+						if (active.get() && !stopTrack.get() && gen == playbackGen.get()) {
 							next();
 						}
-						return;
+						return true;
+					}
+					if (!firstFrameSeen.getAndSet(true)) {
+						buffering = false;
+						if (watchdog != null) watchdog.cancel(false);
+						long posMs = ((baseBytes + bytesReadThisRun) * 1000L) / (44100L * 4L);
+						publishState(item, idx, posMs, lastError);
 					}
 					dsp.processPcm16(buf, read, 2, 44100);
 					pushWave(buf, read);
 					line.write(buf, 0, read);
-					bytesPlayed += read;
+					bytesReadThisRun += read;
 				}
 			}
-		} catch (Throwable t) {
-			if (!stopTrack.get() && gen == playbackGen.get()) {
-				publishState(item, idx, 0L, t.getMessage());
-			}
+			return true;
+		} catch (Exception e) {
+			LOGGER.error("[ClarityAudio][FAIL] Provider={}, Exception={}", badge, e.getMessage());
+			return false;
 		} finally {
+			if (watchdog != null) watchdog.cancel(false);
 			if (line != null) {
-				line.stop();
-				line.flush();
-				line.close();
+				try {
+					line.stop();
+					line.flush();
+					line.close();
+				} catch (Exception ignored) {
+				}
 			}
 			if (ff != null) {
 				ff.destroyForcibly();
@@ -416,6 +493,15 @@ public final class OnlineMusicProvider implements MusicProvider {
 			activeFfmpeg = null;
 			activeLine = null;
 		}
+	}
+
+	private void setError(String msg) {
+		this.lastError = msg;
+		this.errorExpiresAtMs = System.currentTimeMillis() + 6000L;
+	}
+
+	private static String trimErr(String s) {
+		return s.length() > 36 ? s.substring(0, 33) + "..." : s;
 	}
 
 	private void pushWave(byte[] bytes, int byteCount) {
@@ -478,10 +564,6 @@ public final class OnlineMusicProvider implements MusicProvider {
 			}
 		}
 		return System.getProperty("os.name", "").toLowerCase().contains("win") ? "ffmpeg.exe" : "ffmpeg";
-	}
-
-	private static String optStr(JsonObject o, String key, String fallback) {
-		return o.has(key) && !o.get(key).isJsonNull() ? o.get(key).getAsString() : fallback;
 	}
 
 	private static void applyLineVolume(SourceDataLine line, float linearVolume) {

@@ -99,6 +99,16 @@ public final class MusicGlassRenderer implements AutoCloseable {
 		if (view == null || shaderFallbackActive) {
 			int placeholderBg = applyAlpha(0x661E2430, alpha);
 			GlassRenderer.renderGlassPanelWithColor(g, x, y, w, h, radius, placeholderBg, 0.35f * alpha);
+			int noteCol = applyAlpha(0xAA94A3B8, alpha);
+			int cx = x + w / 2;
+			int cy = y + h / 2;
+			if (w >= 14 && h >= 14) {
+				g.fill(cx - 2, cy - 3, cx - 1, cy + 3, noteCol);
+				g.fill(cx + 2, cy - 4, cx + 3, cy + 2, noteCol);
+				g.fill(cx - 2, cy - 4, cx + 3, cy - 3, noteCol);
+				g.fill(cx - 4, cy + 1, cx - 1, cy + 3, noteCol);
+				g.fill(cx, cy, cx + 3, cy + 2, noteCol);
+			}
 			return;
 		}
 

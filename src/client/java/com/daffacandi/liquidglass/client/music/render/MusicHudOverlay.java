@@ -8,10 +8,15 @@ import com.daffacandi.liquidglass.client.music.core.MusicManager;
 import com.daffacandi.liquidglass.client.music.core.TrackState;
 import com.daffacandi.liquidglass.client.render.GlassAnimator;
 import com.daffacandi.liquidglass.client.render.GlassRenderer;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.FontDescription;
+import net.minecraft.network.chat.MutableComponent;
+import net.minecraft.resources.Identifier;
 
 import java.util.Locale;
 
@@ -36,6 +41,10 @@ public final class MusicHudOverlay {
 	private static float spinSpeed = 0.0f;
 	private static final float[] smoothedWaves = new float[12];
 	private static String lastMarqueeTrackId = "";
+	private static String lastLyricLine = "";
+	private static float smoothedLyricProg = 0.0f;
+	private static String lastCapsuleLine = "";
+	private static long capsuleLineStartMs = 0L;
 
 	private MusicHudOverlay() {
 	}
@@ -147,30 +156,44 @@ public final class MusicHudOverlay {
 	private static void renderTopKaraokeLyrics(GuiGraphics g, Font font, MusicGlassRenderer renderer,
 											   TrackState track, MusicConfig musicCfg, GlassConfig glassCfg, int screenW) {
 		LyricsManager.ActiveLyric lyric = LyricsManager.get().resolve(track);
-		int maxTextW = Math.min(340, screenW - 84);
 		String raw = lyric.current().isEmpty() ? lyric.next() : lyric.current();
 		if (raw.isEmpty() && LyricsManager.get().isLoading(track.trackId())) {
 			raw = "♪ " + track.title();
 		}
 		String formatted = musicCfg.lyricAllCaps ? raw.toUpperCase(Locale.ROOT) : raw;
-		String cur = trimLyric(font, formatted, maxTextW);
-		if (cur.isEmpty()) {
+		if (formatted.isEmpty()) {
 			return;
 		}
+		if (!formatted.equals(lastLyricLine)) {
+			lastLyricLine = formatted;
+			smoothedLyricProg = 0.0f;
+		}
+		if (!formatted.equals(lastCapsuleLine)) {
+			lastCapsuleLine = formatted;
+			capsuleLineStartMs = System.currentTimeMillis();
+		}
+		smoothedLyricProg = GlassAnimator.step(smoothedLyricProg, lyric.lineProgress(), 22.0f);
 
-		int curW = font.width(cur);
+		MutableComponent styledComp = applyLyricFontStyle(formatted, musicCfg.lyricFont);
+		int fullTextW = font.width(styledComp);
 		int artSize = 16;
 		int eqW = 14;
 		int pillH = 22;
-		int pillW = Math.max(110, Math.min(screenW - 24, artSize + 10 + curW + 10 + eqW + 8));
-		int px = (screenW - pillW) / 2;
-		int py = 8;
+		int maxHudWidth = Math.min(210, Math.round(screenW * 0.34f));
+		int pillW = Math.max(110, Math.min(maxHudWidth, artSize + 10 + fullTextW + 10 + eqW + 8));
+		int maxTextW = Math.max(36, pillW - artSize - eqW - 22);
+		int px = switch (musicCfg.lyricAnchor) {
+			case TOP_LEFT -> 12;
+			case TOP_RIGHT -> Math.max(12, screenW - pillW - 12);
+			case TOP_CENTER -> (screenW - pillW) / 2;
+		};
+		int py = Math.max(4, Math.min(160, musicCfg.lyricOffsetY));
 
 		float beatPulse = musicCfg.lyricGlowBeat ? Math.min(1.0f, 0.35f + smoothedWaves[0] * 0.65f) : 0.45f;
 		int accentRgb;
 		if (musicCfg.lyricColor == 0) {
 			float hue = (System.currentTimeMillis() % 4000L) / 4000.0f;
-			accentRgb = java.awt.Color.HSBtoRGB(hue, 0.78f, 1.0f) & 0x00FFFFFF;
+			accentRgb = hsvToRgb(hue, 0.78f, 1.0f) & 0x00FFFFFF;
 		} else {
 			accentRgb = (musicCfg.lyricColor & 0x00FFFFFF);
 			if (accentRgb == 0) {
@@ -178,51 +201,85 @@ public final class MusicHudOverlay {
 			}
 		}
 
-		// Match Liquid Glass art style from GlassRenderer/GlassConfig
-		renderer.renderPanel(g, px, py, pillW, pillH, animatedAlpha * 0.92f, pillH * 0.5f, glassCfg);
+		// Match Liquid Glass art style with user-configured pill opacity
+		renderer.renderPanel(g, px, py, pillW, pillH, animatedAlpha * musicCfg.lyricBgOpacity, pillH * 0.5f, glassCfg);
 
 		// Left: circular song PP
 		renderer.renderAlbumArt(g, track.albumArtTexture(), px + 4, py + 3, artSize, artSize * 0.5f, animatedAlpha);
 
-		// Center: lyric with Shadow (Off/Soft/Strong), Letter Color, and Left-to-Right sweep
+		// Center: lyric with scissor marquee (1.5s pause at start & end) + L->R sweep
 		int textX = px + 4 + artSize + 7;
 		int textY = py + 7;
 		int baseColor = withAlpha(0x88CBD5E1, animatedAlpha);
 		int sweepColor = withAlpha(0xFF000000 | accentRgb, animatedAlpha);
-		boolean dropShadow = musicCfg.lyricShadow != MusicConfig.ShadowMode.OFF;
 
-		if (musicCfg.lyricShadow == MusicConfig.ShadowMode.STRONG) {
-			g.drawString(font, cur, textX + 1, textY + 1, withAlpha(0xAA000000, animatedAlpha), false);
-		}
-		g.drawString(font, cur, textX, textY, baseColor, dropShadow);
+		int scrollOffset = computeMarqueeOffset(fullTextW, maxTextW);
+		int drawX = textX - scrollOffset;
 
-		int fillW = Math.max(0, Math.min(curW, Math.round(curW * lyric.lineProgress())));
+		g.enableScissor(textX, py + 2, textX + maxTextW, py + pillH - 2);
+		drawStyledLyric(g, font, styledComp, drawX, textY, baseColor, accentRgb, musicCfg.lyricShadow, animatedAlpha);
+
+		int fillW = Math.max(0, Math.min(fullTextW, Math.round(fullTextW * smoothedLyricProg)));
 		if (fillW > 0) {
-			int glowX = textX + Math.max(0, fillW - 14);
-			int glowW = Math.min(18, Math.max(4, curW - Math.max(0, fillW - 14)));
-			int glowAlpha = Math.round((musicCfg.lyricGlowBeat ? (40 + 85 * beatPulse) : 55) * animatedAlpha);
-			int glowColor = (glowAlpha << 24) | (accentRgb == 0xFFFFFF ? 0x8B5CF6 : accentRgb);
-			GlassRenderer.renderGlassPanelWithColor(g, glowX, py + 4, glowW, 14, 5.0f, glowColor, 0.0f);
+			int visibleFillRight = Math.min(textX + maxTextW, drawX + fillW);
+			if (visibleFillRight > textX) {
+				int glowX = Math.max(textX, visibleFillRight - 12);
+				int glowW = Math.min(14, Math.max(4, textX + maxTextW - glowX));
+				int glowAlpha = Math.round((musicCfg.lyricGlowBeat ? (40 + 85 * beatPulse) : 55) * animatedAlpha);
+				int glowColor = (glowAlpha << 24) | (accentRgb == 0xFFFFFF ? 0x8B5CF6 : accentRgb);
+				GlassRenderer.renderGlassPanelWithColor(g, glowX, py + 4, glowW, 14, 5.0f, glowColor, 0.0f);
 
-			g.enableScissor(textX, textY - 1, textX + fillW, textY + 10);
-			if (musicCfg.lyricShadow == MusicConfig.ShadowMode.STRONG) {
-				g.drawString(font, cur, textX + 1, textY + 1, withAlpha(0xCC000000, animatedAlpha), false);
+				g.enableScissor(textX, textY - 1, visibleFillRight, textY + 10);
+				drawStyledLyric(g, font, styledComp, drawX, textY, sweepColor, accentRgb, musicCfg.lyricShadow, animatedAlpha);
+				g.disableScissor();
 			}
-			g.drawString(font, cur, textX, textY, sweepColor, dropShadow);
-			g.disableScissor();
 		}
+		g.disableScissor();
 
-		// Right: 4-bar mini equalizer
+		// Right: buffering / error / 4-bar mini equalizer state indicator
 		int eqX = px + pillW - eqW - 7;
-		int barAccent = (accentRgb == 0xFFFFFF) ? 0x8B5CF6 : accentRgb;
-		for (int b = 0; b < 4; b++) {
-			float lv = Math.max(0.22f, smoothedWaves[b]);
-			int bh = Math.max(3, Math.round(10 * lv));
-			int bx = eqX + b * 3;
-			int by = py + (pillH - bh) / 2;
-			int barCol = b < 2 ? withAlpha(0xF0FFFFFF, animatedAlpha) : withAlpha(0xE0000000 | barAccent, animatedAlpha);
-			GlassRenderer.renderGlassPanelWithColor(g, bx, by, 2, bh, 1.0f, barCol, 0.0f);
+		boolean isBuffering = (MusicManager.get().provider() instanceof com.daffacandi.liquidglass.client.music.audio.HybridMusicProvider h) && h.isBuffering();
+		if (track.errorMessage() != null && !track.errorMessage().isBlank()) {
+			g.drawString(font, "!", eqX + 4, py + 7, withAlpha(0xFFF87171, animatedAlpha), true);
+		} else if (isBuffering) {
+			int pulseIdx = (int) ((System.currentTimeMillis() / 180L) % 4L);
+			for (int b = 0; b < 4; b++) {
+				int bh = b == pulseIdx ? 9 : 4;
+				int bx = eqX + b * 3;
+				int by = py + (pillH - bh) / 2;
+				GlassRenderer.renderGlassPanelWithColor(g, bx, by, 2, bh, 1.0f, withAlpha(0xCCFACC15, animatedAlpha), 0.0f);
+			}
+		} else {
+			int barAccent = (accentRgb == 0xFFFFFF) ? 0x8B5CF6 : accentRgb;
+			for (int b = 0; b < 4; b++) {
+				float lv = track.playing() ? Math.max(0.22f, smoothedWaves[b]) : 0.18f;
+				int bh = Math.max(3, Math.round(10 * lv));
+				int bx = eqX + b * 3;
+				int by = py + (pillH - bh) / 2;
+				int barCol = b < 2 ? withAlpha(0xF0FFFFFF, animatedAlpha) : withAlpha(0xE0000000 | barAccent, animatedAlpha);
+				GlassRenderer.renderGlassPanelWithColor(g, bx, by, 2, bh, 1.0f, barCol, 0.0f);
+			}
 		}
+	}
+
+	private static int computeMarqueeOffset(int textW, int maxW) {
+		if (textW <= maxW) {
+			return 0;
+		}
+		int overflow = textW - maxW;
+		long elapsed = Math.max(0L, System.currentTimeMillis() - capsuleLineStartMs);
+		long pauseMs = 1500L;
+		long travelMs = Math.max(800L, Math.round((overflow / 28.0f) * 1000.0f));
+		long cycle = pauseMs + travelMs + pauseMs;
+		long phase = elapsed % cycle;
+		if (phase < pauseMs) {
+			return 0;
+		}
+		if (phase < pauseMs + travelMs) {
+			float t = (float) (phase - pauseMs) / (float) travelMs;
+			return Math.round(overflow * t);
+		}
+		return overflow;
 	}
 
 	private static String trimLyric(Font font, String text, int maxW) {
@@ -283,6 +340,70 @@ public final class MusicHudOverlay {
 			case TOP_LEFT, TOP_RIGHT -> cfg.offsetY;
 			case BOTTOM_LEFT, BOTTOM_RIGHT -> Math.max(4, screenH - panelH - cfg.offsetY);
 		};
+	}
+
+	private static void drawStyledLyric(GuiGraphics g, Font font, Component comp, int x, int y,
+										int color, int accentRgb, MusicConfig.ShadowMode mode, float alpha) {
+		MusicConfig.ShadowMode safe = mode != null ? mode : MusicConfig.ShadowMode.SOFT;
+		switch (safe) {
+			case OFF -> g.drawString(font, comp, x, y, color, false);
+			case SOFT -> g.drawString(font, comp, x, y, color, true);
+			case STRONG -> {
+				g.drawString(font, comp, x + 1, y + 1, withAlpha(0xCC000000, alpha), false);
+				g.drawString(font, comp, x, y, color, true);
+			}
+			case OUTLINE -> {
+				int out = withAlpha(0xDD080A0F, alpha);
+				g.drawString(font, comp, x - 1, y, out, false);
+				g.drawString(font, comp, x + 1, y, out, false);
+				g.drawString(font, comp, x, y - 1, out, false);
+				g.drawString(font, comp, x, y + 1, out, false);
+				g.drawString(font, comp, x, y, color, false);
+			}
+			case NEON -> {
+				int halo = withAlpha(0x55000000 | accentRgb, alpha);
+				g.drawString(font, comp, x - 1, y, halo, false);
+				g.drawString(font, comp, x + 1, y, halo, false);
+				g.drawString(font, comp, x, y - 1, halo, false);
+				g.drawString(font, comp, x, y + 1, halo, false);
+				g.drawString(font, comp, x, y, color, true);
+			}
+		}
+	}
+
+	private static MutableComponent applyLyricFontStyle(String text, String fontName) {
+		MutableComponent comp = Component.literal(text);
+		if (fontName == null) {
+			return comp;
+		}
+		return switch (fontName) {
+			case "Bold", "Pixel Retro" -> comp.withStyle(ChatFormatting.BOLD);
+			case "Italic" -> comp.withStyle(ChatFormatting.ITALIC);
+			case "Bold Italic" -> comp.withStyle(ChatFormatting.BOLD, ChatFormatting.ITALIC);
+			case "Uniform" -> comp.withStyle(s -> s.withFont(new FontDescription.Resource(Identifier.withDefaultNamespace("uniform"))));
+			case "Illager" -> comp.withStyle(s -> s.withFont(new FontDescription.Resource(Identifier.withDefaultNamespace("illageralt"))));
+			case "Modern Sans" -> comp.withStyle(s -> s.withFont(new FontDescription.Resource(Identifier.withDefaultNamespace("uniform"))).withBold(true));
+			case "Rounded" -> comp.withStyle(s -> s.withFont(new FontDescription.Resource(Identifier.withDefaultNamespace("uniform"))).withItalic(true));
+			default -> comp;
+		};
+	}
+
+	private static int hsvToRgb(float h, float s, float v) {
+		float c = v * s;
+		float hp = (h % 1.0f) * 6.0f;
+		float x = c * (1.0f - Math.abs((hp % 2.0f) - 1.0f));
+		float r = 0.0f, g = 0.0f, b = 0.0f;
+		if (hp < 1.0f) { r = c; g = x; }
+		else if (hp < 2.0f) { r = x; g = c; }
+		else if (hp < 3.0f) { g = c; b = x; }
+		else if (hp < 4.0f) { g = x; b = c; }
+		else if (hp < 5.0f) { r = x; b = c; }
+		else { r = c; b = x; }
+		float m = v - c;
+		int ri = Math.round((r + m) * 255.0f) & 0xFF;
+		int gi = Math.round((g + m) * 255.0f) & 0xFF;
+		int bi = Math.round((b + m) * 255.0f) & 0xFF;
+		return 0xFF000000 | (ri << 16) | (gi << 8) | bi;
 	}
 
 	private static int withAlpha(int argb, float alpha) {

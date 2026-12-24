@@ -33,21 +33,21 @@ import java.util.List;
  *   and Prev / Circular Play-Pause / Next controls.
  */
 public final class MusicExpandedScreen extends Screen {
-	private static final int MAX_PANEL_W = 412;
+	private static final int MAX_PANEL_W = 460;
 	private static final int PANEL_H = 248;
 	private static final int ROW_H = 24;
 	private static final int MAX_ROWS = 4;
 
 	private int panelW() {
-		return Math.max(300, Math.min(MAX_PANEL_W, width - 16));
+		return Math.max(250, Math.min(MAX_PANEL_W, this.width - 24));
 	}
 
 	private int leftW(int pw) {
-		return Math.round((pw - 30) * 0.565f);
+		return Math.round((pw - 34) * 0.56f);
 	}
 
 	private int rightW(int pw) {
-		return pw - 30 - leftW(pw);
+		return (pw - 34) - leftW(pw);
 	}
 
 	private int panelW = MAX_PANEL_W;
@@ -64,19 +64,25 @@ public final class MusicExpandedScreen extends Screen {
 	}
 
 	private static final int[] LETTER_COLORS = {
-			0x00000000, 0xFFFFFFFF, 0xFFEF4444, 0xFFF97316, 0xFFFACC15,
-			0xFF4ADE80, 0xFF2DD4BF, 0xFF60A5FA, 0xFFA78BFA, 0xFFF472B6
+			0x00000000, 0xFFFFFFFF, 0xFFEF4444, 0xFFF97316, 0xFFFACC15, 0xFF4ADE80, 0xFF2DD4BF, 0xFF60A5FA,
+			0xFF818CF8, 0xFFA78BFA, 0xFFF472B6, 0xFFFB7185, 0xFF38BDF8, 0xFFA3E635, 0xFFFDE047, 0xFF94A3B8
 	};
 
 	private EditBox searchBox;
-	private boolean searchVisible = false;
+	private boolean searchVisible = true;
 	private EditBox volBox;
 	private boolean editingVolume = false;
 	private EditBox chatBox;
 	private TabMode activeTab = TabMode.ONLINE;
+	private String onlineFilter = "all";
+	private boolean isSourceDropdownOpen = false;
 	private boolean searching = false;
+	private int searchSeq = 0;
 	private String searchStatus = "";
+	private String lastSearchQuery = "";
 	private long copiedUntilMs = 0L;
+	private int retryBtnX, retryBtnY, retryBtnW, retryBtnH;
+	private boolean retryBtnVisible = false;
 	private List<OnlineMusicProvider.SearchResult> onlineResults = List.of();
 
 	public MusicExpandedScreen() {
@@ -89,14 +95,14 @@ public final class MusicExpandedScreen extends Screen {
 		panelW = panelW();
 		leftW = leftW(panelW);
 		rightW = rightW(panelW);
-		panelW = panelW(); leftW = leftW(panelW); rightW = rightW(panelW);
 		int px = (width - panelW) / 2;
 		int py = panelTop();
-		searchBox = new EditBox(font, px + 16, py + 58, leftW - 44, 12, Component.literal("Search"));
+		int searchBoxW = activeTab == TabMode.ONLINE ? Math.max(60, leftW - 82) : Math.max(60, leftW - 44);
+		searchBox = new EditBox(font, px + 16, py + 58, searchBoxW, 12, Component.literal("Search"));
 		searchBox.setBordered(false);
 		searchBox.setMaxLength(100);
-		searchBox.setHint(Component.literal("Cari lagu di YouTube..."));
-		searchBox.setVisible(searchVisible);
+		searchBox.setHint(Component.literal("Cari lagu..."));
+		searchBox.setVisible(activeTab == TabMode.ONLINE || (activeTab == TabMode.LOCAL && searchVisible));
 		addRenderableWidget(searchBox);
 
 		int leftX = px + 12;
@@ -114,8 +120,8 @@ public final class MusicExpandedScreen extends Screen {
 		chatBox = new EditBox(font, leftX + 6, py + 95, leftW - 12, 12, Component.literal("Stream Channel"));
 		chatBox.setBordered(false);
 		chatBox.setMaxLength(120);
-		chatBox.setValue(MusicConfig.get().chatTarget);
-		chatBox.setHint(Component.literal("Twitch channel / YT Video ID..."));
+		chatBox.setValue(MusicConfig.get().currentChatTarget());
+		updateChatPlaceholder();
 		chatBox.setVisible(activeTab == TabMode.LIVE_CHAT);
 		addRenderableWidget(chatBox);
 
@@ -162,6 +168,16 @@ public final class MusicExpandedScreen extends Screen {
 		panelW = panelW(); leftW = leftW(panelW); rightW = rightW(panelW);
 		int px = (width - panelW) / 2;
 		int py = panelTop();
+		if (searchBox != null) {
+			searchBox.setX(px + 16);
+			searchBox.setY(py + 58);
+			searchBox.setWidth(Math.max(40, leftW - 44));
+		}
+		if (chatBox != null) {
+			chatBox.setX(px + 18);
+			chatBox.setY(py + 95);
+			chatBox.setWidth(Math.max(60, leftW - 12));
+		}
 		renderer.renderPanel(g, px, py, panelW, PANEL_H, openAnim, 16.0f, glassCfg);
 
 		TrackState state = manager.currentState();
@@ -178,24 +194,24 @@ public final class MusicExpandedScreen extends Screen {
 		// 1. Top Header Bar
 		renderer.renderAlbumArt(g, state.albumArtTexture(), px + 12, py + 9, 18, 4.0f, openAnim);
 		String headerText = state.title() + " · " + state.artist();
-		g.drawString(font, trimText(headerText, panelW - 148), px + 36, py + 10, titleColor, false);
+		g.drawString(font, trimText(headerText, panelW - 124), px + 36, py + 10, titleColor, false);
 		g.drawString(font, state.playing() ? "♪ • • •" : "⏸ • • •", px + 36, py + 20, subColor, false);
 
-		int moreBtnX = px + panelW - 102;
+		int moreBtnX = px + panelW - 80;
 		int closeBtnX = px + panelW - 24;
-		GlassRenderer.renderGlassButton(g, font, moreBtnX, py + 10, 74, 16, Component.literal("More Settings"),
-				inside(mouseX, mouseY, moreBtnX, py + 10, 74, 16), true, glassCfg, openAnim);
+		GlassRenderer.renderGlassButton(g, font, moreBtnX, py + 10, 52, 16, Component.literal("Settings"),
+				inside(mouseX, mouseY, moreBtnX, py + 10, 52, 16), true, glassCfg, openAnim);
 		GlassRenderer.renderGlassButton(g, font, closeBtnX, py + 10, 16, 16, Component.literal("x"),
 				inside(mouseX, mouseY, closeBtnX, py + 10, 16, 16), true, glassCfg, openAnim);
 
 		// 2. Tabs Row (Online / Lokal / EQ / Style / Chat / SociaBuzz)
 		int tabY = py + 32;
-		renderPillTab(g, px + 12, tabY, 42, 16, "Online", activeTab == TabMode.ONLINE, inside(mouseX, mouseY, px + 12, tabY, 42, 16), openAnim);
-		renderPillTab(g, px + 58, tabY, 38, 16, "Lokal", activeTab == TabMode.LOCAL, inside(mouseX, mouseY, px + 58, tabY, 38, 16), openAnim);
-		renderPillTab(g, px + 100, tabY, 30, 16, "EQ", activeTab == TabMode.AUDIO_EQ, inside(mouseX, mouseY, px + 100, tabY, 30, 16), openAnim);
-		renderPillTab(g, px + 134, tabY, 36, 16, "Style", activeTab == TabMode.STYLE, inside(mouseX, mouseY, px + 134, tabY, 36, 16), openAnim);
-		renderPillTab(g, px + 174, tabY, 38, 16, "Chat", activeTab == TabMode.LIVE_CHAT, inside(mouseX, mouseY, px + 174, tabY, 38, 16), openAnim);
-		renderPillTab(g, px + 216, tabY, 56, 16, "SociaBuzz", activeTab == TabMode.SOCIABUZZ, inside(mouseX, mouseY, px + 216, tabY, 56, 16), openAnim);
+		renderPillTab(g, px + 12, tabY, 40, 16, "Online", activeTab == TabMode.ONLINE, inside(mouseX, mouseY, px + 12, tabY, 40, 16), openAnim);
+		renderPillTab(g, px + 55, tabY, 36, 16, "Lokal", activeTab == TabMode.LOCAL, inside(mouseX, mouseY, px + 55, tabY, 36, 16), openAnim);
+		renderPillTab(g, px + 94, tabY, 26, 16, "EQ", activeTab == TabMode.AUDIO_EQ, inside(mouseX, mouseY, px + 94, tabY, 26, 16), openAnim);
+		renderPillTab(g, px + 123, tabY, 34, 16, "Style", activeTab == TabMode.STYLE, inside(mouseX, mouseY, px + 123, tabY, 34, 16), openAnim);
+		renderPillTab(g, px + 160, tabY, 34, 16, "Chat", activeTab == TabMode.LIVE_CHAT, inside(mouseX, mouseY, px + 160, tabY, 34, 16), openAnim);
+		renderPillTab(g, px + 197, tabY, 54, 16, "SociaBuzz", activeTab == TabMode.SOCIABUZZ, inside(mouseX, mouseY, px + 197, tabY, 54, 16), openAnim);
 
 		// 3. Left Column: Queue / Recommendations / EQ / Style / Live Chat / SociaBuzz
 		int leftX = px + 12;
@@ -215,16 +231,56 @@ public final class MusicExpandedScreen extends Screen {
 			renderSociaBuzzLeftPanel(g, leftX, bodyY, mouseX, mouseY, titleColor, subColor);
 		} else {
 			// Search header or inline search bar
-			if (searchVisible) {
+			retryBtnVisible = false;
+			if (activeTab == TabMode.ONLINE) {
+				int dropW = 46;
+				int qW = 18;
+				int boxW = Math.max(60, leftW - dropW - qW - 6);
+				boolean hasQuery = searchBox != null && !searchBox.getValue().isEmpty();
+				if (searchBox != null) {
+					searchBox.setVisible(true);
+					searchBox.setX(leftX + 4);
+					searchBox.setY(bodyY + 4);
+					searchBox.setWidth(Math.max(40, boxW - (hasQuery ? 16 : 8)));
+				}
+				GlassRenderer.renderGlassPanelWithColor(g, leftX, bodyY, boxW, 16, 6.0f, 0x48101622, 0.45f * openAnim);
+				super.render(g, mouseX, mouseY, partialTick);
+				if (hasQuery) {
+					int clearX = leftX + boxW - 12;
+					boolean hovClear = inside(mouseX, mouseY, clearX, bodyY + 1, 10, 14);
+					g.drawString(font, "×", clearX + 2, bodyY + 4, hovClear ? 0xFFFFFFFF : subColor, false);
+				}
+				int dropX = leftX + boxW + 3;
+				String dropLabel = switch (onlineFilter) {
+					case "yt" -> "YT";
+					case "js" -> "JS";
+					case "sc" -> "SC";
+					case "au" -> "AU";
+					case "bl" -> "BL";
+					default -> "All";
+				};
+				String arrow = isSourceDropdownOpen ? "▴" : "▾";
+				renderPillTab(g, dropX, bodyY, dropW, 16, dropLabel + " " + arrow, isSourceDropdownOpen,
+						inside(mouseX, mouseY, dropX, bodyY, dropW, 16), openAnim);
+				GlassRenderer.renderGlassButton(g, font, leftX + leftW - qW, bodyY, qW, 16,
+						Component.literal(searching ? ".." : "Q"),
+						inside(mouseX, mouseY, leftX + leftW - qW, bodyY, qW, 16), true, glassCfg, openAnim);
+			} else if (searchVisible) {
+				if (searchBox != null) {
+					searchBox.setVisible(true);
+					searchBox.setX(leftX + 4);
+					searchBox.setY(bodyY + 4);
+					searchBox.setWidth(Math.max(40, leftW - 28));
+				}
 				GlassRenderer.renderGlassPanelWithColor(g, leftX, bodyY, leftW - 22, 16, 6.0f, 0x48101622, 0.45f * openAnim);
 				super.render(g, mouseX, mouseY, partialTick);
 				GlassRenderer.renderGlassButton(g, font, leftX + leftW - 18, bodyY, 18, 16,
-						Component.literal(searching ? ".." : "Go"),
-						inside(mouseX, mouseY, leftX + leftW - 18, bodyY, 18, 16), !searching, glassCfg, openAnim);
+						Component.literal(searching ? ".." : "Q"),
+						inside(mouseX, mouseY, leftX + leftW - 18, bodyY, 18, 16), true, glassCfg, openAnim);
 			} else {
+				if (searchBox != null) searchBox.setVisible(false);
 				super.render(g, mouseX, mouseY, partialTick);
-				String sectionTitle = activeTab == TabMode.ONLINE ? "REKOMENDASI ONLINE" : "ANTREAN LOKAL";
-				g.drawString(font, sectionTitle, leftX + 2, bodyY + 4, subColor, false);
+				g.drawString(font, "ANTREAN LOKAL", leftX + 2, bodyY + 4, subColor, false);
 				boolean hoverSearch = inside(mouseX, mouseY, leftX + leftW - 18, bodyY, 18, 16);
 				GlassRenderer.renderGlassPanelWithColor(g, leftX + leftW - 18, bodyY, 18, 16, 9.0f,
 						hoverSearch ? 0x55FFFFFF : 0x30FFFFFF, 0.35f * openAnim);
@@ -238,27 +294,75 @@ public final class MusicExpandedScreen extends Screen {
 				}
 			}
 
-			int listY = bodyY + 21;
+			int errOffset = 0;
+			String errMsg = state.errorMessage();
+			if (errMsg != null && !errMsg.isBlank()) {
+				var lines = font.split(Component.literal("Error: " + errMsg), Math.max(60, leftW - 6));
+				int maxLines = Math.min(2, lines.size());
+				for (int li = 0; li < maxLines; li++) {
+					g.drawString(font, lines.get(li), leftX + 2, bodyY + 19 + li * 10, 0xFFF87171, false);
+				}
+				errOffset = maxLines * 10 + 3;
+			}
+
+			int listY = bodyY + 21 + errOffset;
+			int listH = Math.max(ROW_H, (py + PANEL_H - 68) - listY);
+			int visibleRows = Math.max(1, listH / ROW_H);
+			g.enableScissor(leftX, listY, leftX + leftW, listY + listH);
 			if (activeTab == TabMode.ONLINE) {
-				if (onlineResults.isEmpty()) {
-					String msg = searchStatus.isEmpty() ? "Memuat rekomendasi lagu..." : searchStatus;
-					g.drawString(font, trimText(msg, leftW - 8), leftX + 2, listY + 14, subColor, false);
+				List<OnlineMusicProvider.SearchResult> shown = filteredOnlineResults();
+				if (shown.isEmpty()) {
+					HybridMusicProvider hybrid = (manager.provider() instanceof HybridMusicProvider h) ? h : null;
+					String srcName = sourceDisplayName(onlineFilter);
+					var pInfo = (!"all".equals(onlineFilter) && hybrid != null) ? hybrid.onlineProviderInfo(onlineFilter) : null;
+					boolean isLoading = searching || (pInfo != null && pInfo.status() == com.daffacandi.liquidglass.client.music.audio.MusicSourceProvider.ProviderStatus.LOADING);
+					String pErr = (pInfo != null && pInfo.status() == com.daffacandi.liquidglass.client.music.audio.MusicSourceProvider.ProviderStatus.ERROR)
+							? (pInfo.error() != null && !pInfo.error().isBlank() ? pInfo.error() : "Error")
+							: null;
+					if (isLoading) {
+						g.drawString(font, trimText("Mencari di " + srcName + "...", leftW - 8), leftX + 2, listY + 12, subColor, false);
+					} else if (pErr != null) {
+						var errLines = font.split(Component.literal(srcName + " gagal (" + pErr + ")"), Math.max(60, leftW - 8));
+						int maxErrL = Math.min(2, errLines.size());
+						for (int li = 0; li < maxErrL; li++) {
+							g.drawString(font, errLines.get(li), leftX + 2, listY + 8 + li * 10, 0xFFF87171, false);
+						}
+						retryBtnW = 68;
+						retryBtnH = 15;
+						retryBtnX = leftX + 2;
+						retryBtnY = listY + 12 + maxErrL * 10;
+						retryBtnVisible = true;
+						renderWhitePill(g, retryBtnX, retryBtnY, retryBtnW, retryBtnH, "Coba Lagi",
+								inside(mouseX, mouseY, retryBtnX, retryBtnY, retryBtnW, retryBtnH), openAnim);
+					} else {
+						String emptyMsg = lastSearchQuery.isBlank()
+								? "Ketik judul lagu lalu tekan Enter"
+								: "Tidak ada hasil di " + srcName + " untuk '" + lastSearchQuery + "'";
+						var emptyLines = font.split(Component.literal(emptyMsg), Math.max(60, leftW - 8));
+						for (int li = 0; li < Math.min(2, emptyLines.size()); li++) {
+							g.drawString(font, emptyLines.get(li), leftX + 2, listY + 12 + li * 10, subColor, false);
+						}
+					}
 				} else {
 					HybridMusicProvider hybrid = (manager.provider() instanceof HybridMusicProvider h) ? h : null;
-					for (int i = 0; i < MAX_ROWS; i++) {
+					for (int i = 0; i < visibleRows; i++) {
 						int idx = playlistScroll + i;
-						if (idx >= onlineResults.size()) break;
+						if (idx >= shown.size()) break;
 						int rowY = listY + i * ROW_H;
-						OnlineMusicProvider.SearchResult r = onlineResults.get(idx);
+						OnlineMusicProvider.SearchResult r = shown.get(idx);
 						boolean active = state.trackId().equals("yt:" + r.id());
-						boolean hovered = inside(mouseX, mouseY, leftX, rowY, leftW, ROW_H - 2);
+						boolean hovered = !isSourceDropdownOpen && inside(mouseX, mouseY, leftX, rowY, leftW, ROW_H - 2);
 						int bg = active ? 0x55FFFFFF : (hovered ? 0x32FFFFFF : 0x16FFFFFF);
 						GlassRenderer.renderGlassPanelWithColor(g, leftX, rowY, leftW, ROW_H - 2, 6.0f, bg, 0.20f * openAnim);
 
 						Identifier thumb = hybrid != null ? hybrid.onlineThumbnail(r.id()) : null;
 						renderer.renderAlbumArt(g, thumb, leftX + 3, rowY + 2, 18, 4.0f, openAnim);
+						int badgeW = 18;
+						GlassRenderer.renderGlassPanelWithColor(g, leftX + 24, rowY + 11, badgeW, 9, 3.0f,
+								withAlpha(r.badgeColor(), 0.85f * openAnim), 0.0f);
+						g.drawString(font, r.badgeCode(), leftX + 26, rowY + 12, 0xFFFFFFFF, false);
 						g.drawString(font, trimText((active ? "▶ " : "") + r.title(), leftW - 28), leftX + 25, rowY + 2, titleColor, false);
-						g.drawString(font, trimText(r.artist(), leftW - 28), leftX + 25, rowY + 12, subColor, false);
+						g.drawString(font, trimText(r.artist(), leftW - 48), leftX + 45, rowY + 12, subColor, false);
 					}
 				}
 			} else {
@@ -272,7 +376,8 @@ public final class MusicExpandedScreen extends Screen {
 					g.drawString(font, "Antrean kosong", leftX + 2, listY + 14, titleColor, false);
 					g.drawString(font, "Tambahkan .ogg/.wav ke clarity-music", leftX + 2, listY + 26, subColor, false);
 				} else {
-					for (int i = 0; i < MAX_ROWS; i++) {
+					HybridMusicProvider hybrid = (manager.provider() instanceof HybridMusicProvider h) ? h : null;
+					for (int i = 0; i < visibleRows; i++) {
 						int idx = playlistScroll + i;
 						if (idx >= playlist.size()) break;
 						int rowY = listY + i * ROW_H;
@@ -282,12 +387,15 @@ public final class MusicExpandedScreen extends Screen {
 						int bg = active ? 0x55FFFFFF : (hovered ? 0x32FFFFFF : 0x16FFFFFF);
 						GlassRenderer.renderGlassPanelWithColor(g, leftX, rowY, leftW, ROW_H - 2, 6.0f, bg, 0.20f * openAnim);
 
-						renderer.renderAlbumArt(g, active ? state.albumArtTexture() : null, leftX + 3, rowY + 2, 18, 4.0f, openAnim);
+						Identifier localThumb = hybrid != null ? hybrid.localThumbnail(item.trackId()) : null;
+						Identifier thumbToDraw = localThumb != null ? localThumb : (active ? state.albumArtTexture() : null);
+						renderer.renderAlbumArt(g, thumbToDraw, leftX + 3, rowY + 2, 18, 4.0f, openAnim);
 						g.drawString(font, trimText((active ? "▶ " : "") + item.title(), leftW - 28), leftX + 25, rowY + 2, titleColor, false);
 						g.drawString(font, trimText(item.artist(), leftW - 28), leftX + 25, rowY + 12, subColor, false);
 					}
 				}
 			}
+			g.disableScissor();
 		}
 
 		// Bottom-Left Wave + Quick Pill Controls Card
@@ -333,7 +441,7 @@ public final class MusicExpandedScreen extends Screen {
 			return;
 		}
 
-		int coverSize = 104;
+		int coverSize = Math.max(56, Math.min(110, Math.min(rightW - 16, rightH - 64)));
 		int coverX = rightX + (rightW - coverSize) / 2;
 		int coverY = bodyY + 8;
 		renderer.renderAlbumArt(g, state.albumArtTexture(), coverX, coverY, coverSize, 10.0f, openAnim);
@@ -370,13 +478,19 @@ public final class MusicExpandedScreen extends Screen {
 		boolean playHover = inside(mouseX, mouseY, playX, ctrlY, playSize, playSize);
 		GlassRenderer.renderGlassPanelWithColor(g, playX, ctrlY, playSize, playSize, playSize * 0.5f,
 				playHover ? 0xFFFFFFFF : 0xEAFFFFFF, 0.5f * openAnim);
-		String playGlyph = state.playing() ? "||" : "▶";
+		boolean isBuffering = (manager.provider() instanceof HybridMusicProvider hybrid) && hybrid.isBuffering();
+		String playGlyph = isBuffering ? ".." : (state.playing() ? "||" : "▶");
 		g.drawString(font, playGlyph, playX + (playSize - font.width(playGlyph)) / 2, ctrlY + 6, 0xFF141820, false);
 
 		int prevX = playX - 24;
 		int nextX = playX + playSize + 8;
 		g.drawString(font, "|<", prevX, ctrlY + 6, inside(mouseX, mouseY, prevX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor, false);
 		g.drawString(font, ">|", nextX, ctrlY + 6, inside(mouseX, mouseY, nextX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor, false);
+
+		// Render floating source dropdown last (highest z-order, solid dark-glass background)
+		if (activeTab == TabMode.ONLINE && isSourceDropdownOpen) {
+			renderSourceDropdownPopup(g, leftX, bodyY, mouseX, mouseY, titleColor, subColor);
+		}
 	}
 
 	private void renderEqLeftPanel(GuiGraphics g, MusicGlassRenderer renderer, int x, int y, int titleCol, int subCol) {
@@ -406,64 +520,116 @@ public final class MusicExpandedScreen extends Screen {
 
 	private void renderStyleLeftPanel(GuiGraphics g, int x, int y, int mx, int my, int titleCol, int subCol) {
 		MusicConfig cfg = MusicConfig.get();
-		g.drawString(font, "LYRIC STYLE & FONT", x + 2, y + 1, subCol, false);
+		if (cfg == null) {
+			return;
+		}
+		String fontMode = cfg.lyricFont != null ? cfg.lyricFont : "Default";
+		MusicConfig.ShadowMode shadow = cfg.lyricShadow != null ? cfg.lyricShadow : MusicConfig.ShadowMode.SOFT;
 
-		// Font selector
+		g.drawString(font, "LYRIC STYLE & SYNC", x + 2, y + 1, subCol, false);
+
+		// Font Arrow Selector (< Font Name >)
 		g.drawString(font, "Font", x + 2, y + 18, titleCol, false);
-		renderPillTab(g, x + 64, y + 15, 68, 15, "Default", "Default".equals(cfg.lyricFont),
-				inside(mx, my, x + 64, y + 15, 68, 15), openAnim);
-		renderPillTab(g, x + 136, y + 15, 68, 15, "Uniform", "Uniform".equals(cfg.lyricFont),
-				inside(mx, my, x + 136, y + 15, 68, 15), openAnim);
+		int arrowW = 16;
+		int centerW = Math.max(40, leftW - 88);
+		int leftArrX = x + 50;
+		int centerX = leftArrX + arrowW + 2;
+		int rightArrX = centerX + centerW + 2;
+		renderPillTab(g, leftArrX, y + 15, arrowW, 15, "<", false,
+				inside(mx, my, leftArrX, y + 15, arrowW, 15), openAnim);
+		renderPillTab(g, centerX, y + 15, centerW, 15, trimText(fontMode, centerW - 8), true,
+				inside(mx, my, centerX, y + 15, centerW, 15), openAnim);
+		renderPillTab(g, rightArrX, y + 15, arrowW, 15, ">", false,
+				inside(mx, my, rightArrX, y + 15, arrowW, 15), openAnim);
 
-		// Shadow selector
-		g.drawString(font, "Shadow", x + 2, y + 46, titleCol, false);
-		renderPillTab(g, x + 64, y + 43, 44, 15, "Off", cfg.lyricShadow == MusicConfig.ShadowMode.OFF,
-				inside(mx, my, x + 64, y + 43, 44, 15), openAnim);
-		renderPillTab(g, x + 112, y + 43, 44, 15, "Soft", cfg.lyricShadow == MusicConfig.ShadowMode.SOFT,
-				inside(mx, my, x + 112, y + 43, 44, 15), openAnim);
-		renderPillTab(g, x + 160, y + 43, 48, 15, "Strong", cfg.lyricShadow == MusicConfig.ShadowMode.STRONG,
-				inside(mx, my, x + 160, y + 43, 48, 15), openAnim);
+		// Shadow & Text Effect cycle (Off / Soft / Strong / Outline / Neon)
+		g.drawString(font, "Efek", x + 2, y + 40, titleCol, false);
+		renderPillTab(g, x + 50, y + 37, Math.max(40, leftW - 52), 15, "Mode: " + shadow.name(), true,
+				inside(mx, my, x + 50, y + 37, Math.max(40, leftW - 52), 15), openAnim);
 
-		// All caps toggle
-		g.drawString(font, "All caps", x + 2, y + 74, titleCol, false);
-		renderPillTab(g, x + 144, y + 71, 64, 15, cfg.lyricAllCaps ? "ON" : "OFF", cfg.lyricAllCaps,
-				inside(mx, my, x + 144, y + 71, 64, 15), openAnim);
+		// All caps + Pill Opacity
+		g.drawString(font, "Caps", x + 2, y + 62, titleCol, false);
+		renderPillTab(g, x + 50, y + 59, 54, 15, cfg.lyricAllCaps ? "ON" : "OFF", cfg.lyricAllCaps,
+				inside(mx, my, x + 50, y + 59, 54, 15), openAnim);
+		renderPillTab(g, x + 108, y + 59, Math.max(40, leftW - 110), 15, "Pill: " + Math.round(cfg.lyricBgOpacity * 100) + "%", true,
+				inside(mx, my, x + 108, y + 59, Math.max(40, leftW - 110), 15), openAnim);
+
+		// Lyric Sync Offset (-100ms / +100ms)
+		g.drawString(font, "Sync", x + 2, y + 84, titleCol, false);
+		renderPillTab(g, x + 50, y + 81, 36, 15, "-100", false, inside(mx, my, x + 50, y + 81, 36, 15), openAnim);
+		String offStr = (cfg.lyricOffsetMs >= 0 ? "+" : "") + cfg.lyricOffsetMs + "ms";
+		g.drawString(font, offStr, x + 90, y + 84, subCol, false);
+		renderPillTab(g, x + leftW - 38, y + 81, 36, 15, "+100", false, inside(mx, my, x + leftW - 38, y + 81, 36, 15), openAnim);
+
+		// Dynamic Island Anchor & Y-Offset (anti-overlap with WTHIT/Jade)
+		g.drawString(font, "HUD", x + 2, y + 106, titleCol, false);
+		MusicConfig.LyricAnchor anch = cfg.lyricAnchor != null ? cfg.lyricAnchor : MusicConfig.LyricAnchor.TOP_CENTER;
+		String anchStr = switch (anch) {
+			case TOP_CENTER -> "Center";
+			case TOP_LEFT -> "Left";
+			case TOP_RIGHT -> "Right";
+		};
+		renderPillTab(g, x + 50, y + 103, 52, 15, anchStr, true, inside(mx, my, x + 50, y + 103, 52, 15), openAnim);
+		renderPillTab(g, x + 106, y + 103, 22, 15, "-Y", false, inside(mx, my, x + 106, y + 103, 22, 15), openAnim);
+		g.drawString(font, cfg.lyricOffsetY + "px", x + 131, y + 106, subCol, false);
+		renderPillTab(g, x + leftW - 24, y + 103, 22, 15, "+Y", false, inside(mx, my, x + leftW - 24, y + 103, 22, 15), openAnim);
 	}
 
 	private void renderStyleRightPanel(GuiGraphics g, int x, int y, int mx, int my, int titleCol, int subCol) {
 		MusicConfig cfg = MusicConfig.get();
+		if (cfg == null) {
+			return;
+		}
 		int ix = x + 10;
-		int innerW = rightW - 20;
+		int innerW = Math.max(80, rightW - 20);
 		g.drawString(font, "LOOK", ix, y + 10, subCol, false);
-		g.drawString(font, "Letter color", ix, y + 26, titleCol, false);
+		g.drawString(font, "Letter color (16)", ix, y + 24, titleCol, false);
 
-		// 2 rows of 5 circular color dots
+		// 2 rows of 8 circular color dots
+		int stepX = Math.max(12, innerW / 8);
+		int dotSize = Math.max(10, Math.min(13, stepX - 2));
 		for (int i = 0; i < LETTER_COLORS.length; i++) {
-			int col = i % 5;
-			int row = i / 5;
-			int dx = ix + col * 24;
-			int dy = y + 42 + row * 22;
+			int col = i % 8;
+			int row = i / 8;
+			int dx = ix + col * stepX;
+			int dy = y + 40 + row * 20;
 			int color = LETTER_COLORS[i];
 			boolean isRgb = (color == 0);
 			boolean selected = isRgb ? (cfg.lyricColor == 0) : ((cfg.lyricColor & 0x00FFFFFF) == (color & 0x00FFFFFF) && cfg.lyricColor != 0);
-			boolean hover = inside(mx, my, dx, dy, 16, 16);
+			boolean hover = inside(mx, my, dx, dy, dotSize, dotSize);
 			if (selected || hover) {
-				GlassRenderer.renderGlassPanelWithColor(g, dx - 2, dy - 2, 20, 20, 10.0f,
+				GlassRenderer.renderGlassPanelWithColor(g, dx - 1, dy - 1, dotSize + 2, dotSize + 2, (dotSize + 2) * 0.5f,
 						selected ? 0xFFFFFFFF : 0x88FFFFFF, 0.0f);
 			}
-			int drawCol = isRgb
-					? (0xFF000000 | (java.awt.Color.HSBtoRGB((System.currentTimeMillis() % 3000L) / 3000.0f, 0.85f, 1.0f) & 0x00FFFFFF))
-					: color;
-			GlassRenderer.renderGlassPanelWithColor(g, dx, dy, 16, 16, 8.0f, withAlpha(drawCol, openAnim), 0.35f * openAnim);
+			int drawCol = isRgb ? hsvToRgb((System.currentTimeMillis() % 3000L) / 3000.0f, 0.85f, 1.0f) : color;
+			GlassRenderer.renderGlassPanelWithColor(g, dx, dy, dotSize, dotSize, dotSize * 0.5f, withAlpha(drawCol, openAnim), 0.35f * openAnim);
 			if (isRgb) {
-				g.drawString(font, "R", dx + 5, dy + 4, 0xFF141820, false);
+				g.drawString(font, "R", dx + 3, dy + 2, 0xFF141820, false);
 			}
 		}
 
 		// Glow with the beat toggle
-		g.drawString(font, "Glow with the beat", ix, y + 98, titleCol, false);
-		renderPillTab(g, ix, y + 112, innerW, 18, cfg.lyricGlowBeat ? "Glow Beat: ON" : "Glow Beat: OFF",
-				cfg.lyricGlowBeat, inside(mx, my, ix, y + 112, innerW, 18), openAnim);
+		g.drawString(font, "Glow with the beat", ix, y + 92, titleCol, false);
+		renderPillTab(g, ix, y + 106, innerW, 18, cfg.lyricGlowBeat ? "Glow Beat: ON" : "Glow Beat: OFF",
+				cfg.lyricGlowBeat, inside(mx, my, ix, y + 106, innerW, 18), openAnim);
+	}
+
+	private static int hsvToRgb(float h, float s, float v) {
+		float c = v * s;
+		float hp = (h % 1.0f) * 6.0f;
+		float x = c * (1.0f - Math.abs((hp % 2.0f) - 1.0f));
+		float r = 0.0f, g = 0.0f, b = 0.0f;
+		if (hp < 1.0f) { r = c; g = x; }
+		else if (hp < 2.0f) { r = x; g = c; }
+		else if (hp < 3.0f) { g = c; b = x; }
+		else if (hp < 4.0f) { g = x; b = c; }
+		else if (hp < 5.0f) { r = x; b = c; }
+		else { r = c; b = x; }
+		float m = v - c;
+		int ri = Math.round((r + m) * 255.0f) & 0xFF;
+		int gi = Math.round((g + m) * 255.0f) & 0xFF;
+		int bi = Math.round((b + m) * 255.0f) & 0xFF;
+		return 0xFF000000 | (ri << 16) | (gi << 8) | bi;
 	}
 
 	private void renderLiveChatLeftPanel(GuiGraphics g, int x, int y, int mx, int my, int titleCol, int subCol) {
@@ -508,11 +674,23 @@ public final class MusicExpandedScreen extends Screen {
 		}
 		int count = Math.min(8, msgs.size());
 		int start = msgs.size() - count;
+		g.enableScissor(x, y + 22, x + rightW, y + 165);
 		for (int i = 0; i < count; i++) {
 			LiveChatManager.ChatEntry e = msgs.get(start + i);
 			String line = e.author() + ": " + e.message();
 			g.drawString(font, trimText(line, innerW), ix, y + 26 + i * 16, titleCol, false);
 		}
+		g.disableScissor();
+	}
+
+	private void updateChatPlaceholder() {
+		if (chatBox == null) return;
+		String hint = switch (MusicConfig.get().chatPlatform) {
+			case TWITCH -> "Masukkan nama channel Twitch...";
+			case YOUTUBE -> "Masukkan Video ID atau URL YouTube Live...";
+			case TIKTOK -> "ws://localhost:21213/ atau @username";
+		};
+		chatBox.setHint(Component.literal(hint));
 	}
 
 	private void renderSociaBuzzLeftPanel(GuiGraphics g, int x, int y, int mx, int my, int titleCol, int subCol) {
@@ -552,11 +730,13 @@ public final class MusicExpandedScreen extends Screen {
 		}
 		int count = Math.min(8, list.size());
 		int start = list.size() - count;
+		g.enableScissor(x, y + 22, x + rightW, y + 165);
 		for (int i = 0; i < count; i++) {
 			SociaBuzzManager.DonationAlert d = list.get(start + i);
 			String line = d.supporter() + " (" + d.amountText() + ")";
 			g.drawString(font, trimText(line, innerW), ix, y + 26 + i * 16, titleCol, false);
 		}
+		g.disableScissor();
 	}
 
 	private void drawLabeledSlider(GuiGraphics g, MusicGlassRenderer renderer, int x, int y, int w,
@@ -605,31 +785,58 @@ public final class MusicExpandedScreen extends Screen {
 	}
 
 	private void triggerSearch() {
-		String q = searchBox.getValue().trim();
-		if (q.isEmpty() || searching) {
+		if (searchBox == null) {
 			return;
 		}
+		String q = searchBox.getValue().trim();
+		if (q.isEmpty()) {
+			searching = false;
+			return;
+		}
+		lastSearchQuery = q;
 		MusicProvider provider = MusicManager.get().provider();
 		if (!(provider instanceof HybridMusicProvider hybrid)) {
+			searching = false;
 			return;
 		}
+		final int token = ++searchSeq;
 		searching = true;
 		activeTab = TabMode.ONLINE;
 		playlistScroll = 0;
-		searchStatus = "Mencari di YouTube...";
-		hybrid.searchOnline(q, res -> {
-			if (minecraft != null) {
-				minecraft.execute(() -> {
-					searching = false;
+		searchStatus = "Mencari di semua sumber...";
+		try {
+			hybrid.searchOnline(q, res -> {
+				Runnable apply = () -> {
+					if (token != searchSeq) return;
 					onlineResults = res;
-					searchStatus = res.isEmpty() ? "Lagu tidak ditemukan" : "";
-				});
-			}
-		}, err -> {
-			if (minecraft != null) {
-				minecraft.execute(() -> {
+					if (!res.isEmpty()) {
+						searching = false;
+						searchStatus = "";
+					}
+				};
+				if (minecraft != null) minecraft.execute(apply);
+				else apply.run();
+			}, () -> {
+				Runnable done = () -> {
+					if (token != searchSeq) return;
 					searching = false;
-					searchStatus = "Error: " + err;
+					if (onlineResults.isEmpty()) {
+						searchStatus = "Lagu tidak ditemukan";
+					}
+				};
+				if (minecraft != null) minecraft.execute(done);
+				else done.run();
+			});
+		} catch (Throwable t) {
+			searching = false;
+			searchStatus = "Error pencarian";
+		}
+		java.util.concurrent.CompletableFuture.delayedExecutor(7, java.util.concurrent.TimeUnit.SECONDS).execute(() -> {
+			if (token == searchSeq && searching && minecraft != null) {
+				minecraft.execute(() -> {
+					if (token == searchSeq && searching) {
+						searching = false;
+					}
 				});
 			}
 		});
@@ -654,6 +861,65 @@ public final class MusicExpandedScreen extends Screen {
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
+		double mx = event.x();
+		double my = event.y();
+		panelW = panelW(); leftW = leftW(panelW); rightW = rightW(panelW);
+		int px = (width - panelW) / 2;
+		int py = panelTop();
+		int leftX = px + 12;
+		int bodyY = py + 54;
+
+		// 0. Dropdown popup intercepts ALL clicks first (anti-click-through)
+		if (activeTab == TabMode.ONLINE && isSourceDropdownOpen && event.button() == 0) {
+			int dropW = 46;
+			int qW = 18;
+			int boxW = Math.max(60, leftW - dropW - qW - 6);
+			int dropX = leftX + boxW + 3;
+			int popW = 128;
+			int popX = Math.max(leftX, Math.min(dropX + dropW - popW, leftX + leftW - popW + 20));
+			int popY = bodyY + 18;
+			String[] ids = { "all", "yt", "js", "sc", "au", "bl" };
+			for (int i = 0; i < ids.length; i++) {
+				int iy = popY + 3 + i * 16;
+				if (inside(mx, my, popX + 2, iy, popW - 4, 15)) {
+					onlineFilter = ids[i];
+					playlistScroll = 0;
+					isSourceDropdownOpen = false;
+					return true;
+				}
+			}
+			isSourceDropdownOpen = false;
+			return true;
+		}
+
+		if (activeTab == TabMode.ONLINE && event.button() == 0) {
+			int dropW = 46;
+			int qW = 18;
+			int boxW = Math.max(60, leftW - dropW - qW - 6);
+			if (searchBox != null && !searchBox.getValue().isEmpty()
+					&& inside(mx, my, leftX + boxW - 12, bodyY + 1, 10, 14)) {
+				searchBox.setValue("");
+				this.setFocused(searchBox);
+				searchBox.setFocused(true);
+				return true;
+			}
+			int dropX = leftX + boxW + 3;
+			if (inside(mx, my, dropX, bodyY, dropW, 16)) {
+				isSourceDropdownOpen = !isSourceDropdownOpen;
+				return true;
+			}
+			if (inside(mx, my, leftX + leftW - qW, bodyY, qW, 16)) {
+				triggerSearch();
+				return true;
+			}
+			if (inside(mx, my, leftX, bodyY, boxW, 16) && searchBox != null) {
+				this.setFocused(searchBox);
+				searchBox.setFocused(true);
+				searchBox.mouseClicked(event, doubleClick);
+				return true;
+			}
+		}
+
 		if ((searchVisible || editingVolume || activeTab == TabMode.LIVE_CHAT) && super.mouseClicked(event, doubleClick)) {
 			return true;
 		}
@@ -669,17 +935,18 @@ public final class MusicExpandedScreen extends Screen {
 		if (event.button() != 0) {
 			return false;
 		}
-		double mx = event.x();
-		double my = event.y();
-		panelW = panelW(); leftW = leftW(panelW); rightW = rightW(panelW);
-		int px = (width - panelW) / 2;
-		int py = panelTop();
+		if (searchVisible && searchBox != null && activeTab == TabMode.LOCAL && inside(mx, my, px + 12, py + 54, leftW - 22, 16)) {
+			this.setFocused(searchBox);
+			searchBox.setFocused(true);
+			searchBox.mouseClicked(event, doubleClick);
+			return true;
+		}
 
 		MusicManager manager = MusicManager.get();
 		MusicProvider provider = manager.provider();
 
 		// Header buttons
-		if (inside(mx, my, px + panelW - 102, py + 10, 74, 16) && minecraft != null) {
+		if (inside(mx, my, px + panelW - 80, py + 10, 52, 16) && minecraft != null) {
 			minecraft.setScreen(new LiquidGlassConfigScreen(this));
 			return true;
 		}
@@ -690,13 +957,13 @@ public final class MusicExpandedScreen extends Screen {
 
 		// Tabs
 		int tabY = py + 32;
-		if (inside(mx, my, px + 12, tabY, 42, 16)) {
+		if (inside(mx, my, px + 12, tabY, 40, 16)) {
 			activeTab = TabMode.ONLINE;
 			if (chatBox != null) chatBox.setVisible(false);
 			playlistScroll = 0;
 			return true;
 		}
-		if (inside(mx, my, px + 58, tabY, 38, 16)) {
+		if (inside(mx, my, px + 55, tabY, 36, 16)) {
 			activeTab = TabMode.LOCAL;
 			searchVisible = false;
 			if (searchBox != null) searchBox.setVisible(false);
@@ -704,37 +971,34 @@ public final class MusicExpandedScreen extends Screen {
 			playlistScroll = 0;
 			return true;
 		}
-		if (inside(mx, my, px + 100, tabY, 30, 16)) {
+		if (inside(mx, my, px + 94, tabY, 26, 16)) {
 			activeTab = TabMode.AUDIO_EQ;
 			searchVisible = false;
 			if (searchBox != null) searchBox.setVisible(false);
 			if (chatBox != null) chatBox.setVisible(false);
 			return true;
 		}
-		if (inside(mx, my, px + 134, tabY, 36, 16)) {
+		if (inside(mx, my, px + 123, tabY, 34, 16)) {
 			activeTab = TabMode.STYLE;
 			searchVisible = false;
 			if (searchBox != null) searchBox.setVisible(false);
 			if (chatBox != null) chatBox.setVisible(false);
 			return true;
 		}
-		if (inside(mx, my, px + 174, tabY, 38, 16)) {
+		if (inside(mx, my, px + 160, tabY, 34, 16)) {
 			activeTab = TabMode.LIVE_CHAT;
 			searchVisible = false;
 			if (searchBox != null) searchBox.setVisible(false);
 			if (chatBox != null) chatBox.setVisible(true);
 			return true;
 		}
-		if (inside(mx, my, px + 216, tabY, 56, 16)) {
+		if (inside(mx, my, px + 197, tabY, 54, 16)) {
 			activeTab = TabMode.SOCIABUZZ;
 			searchVisible = false;
 			if (searchBox != null) searchBox.setVisible(false);
 			if (chatBox != null) chatBox.setVisible(false);
 			return true;
 		}
-
-		int leftX = px + 12;
-		int bodyY = py + 54;
 
 		if (activeTab == TabMode.SOCIABUZZ) {
 			SociaBuzzManager sb = SociaBuzzManager.get();
@@ -779,19 +1043,31 @@ public final class MusicExpandedScreen extends Screen {
 			int thirdW = (leftW - 8) / 3;
 			int halfW = (leftW - 6) / 2;
 			if (inside(mx, my, leftX, bodyY + 14, thirdW, 16)) {
+				if (chatBox != null) cfg.setCurrentChatTarget(chatBox.getValue());
 				cfg.chatPlatform = MusicConfig.ChatPlatform.TWITCH;
+				if (chatBox != null) {
+					chatBox.setValue(cfg.currentChatTarget());
+					updateChatPlaceholder();
+				}
 				cfg.save();
 				return true;
 			}
 			if (inside(mx, my, leftX + thirdW + 4, bodyY + 14, thirdW, 16)) {
+				if (chatBox != null) cfg.setCurrentChatTarget(chatBox.getValue());
 				cfg.chatPlatform = MusicConfig.ChatPlatform.YOUTUBE;
+				if (chatBox != null) {
+					chatBox.setValue(cfg.currentChatTarget());
+					updateChatPlaceholder();
+				}
 				cfg.save();
 				return true;
 			}
 			if (inside(mx, my, leftX + (thirdW + 4) * 2, bodyY + 14, thirdW, 16)) {
+				if (chatBox != null) cfg.setCurrentChatTarget(chatBox.getValue());
 				cfg.chatPlatform = MusicConfig.ChatPlatform.TIKTOK;
-				if (chatBox != null && chatBox.getValue().isBlank()) {
-					chatBox.setValue("ws://localhost:21213/");
+				if (chatBox != null) {
+					chatBox.setValue(cfg.currentChatTarget());
+					updateChatPlaceholder();
 				}
 				cfg.save();
 				return true;
@@ -801,7 +1077,7 @@ public final class MusicExpandedScreen extends Screen {
 				if (chat.isConnected()) {
 					chat.disconnect();
 				} else {
-					chat.connect(cfg.chatPlatform, chatBox != null ? chatBox.getValue() : cfg.chatTarget);
+					chat.connect(cfg.chatPlatform, chatBox != null ? chatBox.getValue() : cfg.currentChatTarget());
 				}
 				return true;
 			}
@@ -817,52 +1093,85 @@ public final class MusicExpandedScreen extends Screen {
 			}
 		} else if (activeTab == TabMode.STYLE) {
 			MusicConfig cfg = MusicConfig.get();
-			if (inside(mx, my, leftX + 64, bodyY + 15, 68, 15)) {
-				cfg.lyricFont = "Default";
+			int arrowW = 16;
+			int centerW = Math.max(40, leftW - 88);
+			int leftArrX = leftX + 50;
+			int centerX = leftArrX + arrowW + 2;
+			int rightArrX = centerX + centerW + 2;
+			if (inside(mx, my, leftArrX, bodyY + 15, arrowW, 15)) {
+				int idx = Math.max(0, MusicConfig.LYRIC_FONTS.indexOf(cfg.lyricFont));
+				cfg.lyricFont = MusicConfig.LYRIC_FONTS.get((idx - 1 + MusicConfig.LYRIC_FONTS.size()) % MusicConfig.LYRIC_FONTS.size());
 				cfg.save();
 				return true;
 			}
-			if (inside(mx, my, leftX + 136, bodyY + 15, 68, 15)) {
-				cfg.lyricFont = "Uniform";
+			if (inside(mx, my, centerX, bodyY + 15, centerW, 15) || inside(mx, my, rightArrX, bodyY + 15, arrowW, 15)) {
+				int idx = Math.max(0, MusicConfig.LYRIC_FONTS.indexOf(cfg.lyricFont));
+				cfg.lyricFont = MusicConfig.LYRIC_FONTS.get((idx + 1) % MusicConfig.LYRIC_FONTS.size());
 				cfg.save();
 				return true;
 			}
-			if (inside(mx, my, leftX + 64, bodyY + 43, 44, 15)) {
-				cfg.lyricShadow = MusicConfig.ShadowMode.OFF;
+			if (inside(mx, my, leftX + 50, bodyY + 37, Math.max(40, leftW - 52), 15)) {
+				MusicConfig.ShadowMode[] vals = MusicConfig.ShadowMode.values();
+				MusicConfig.ShadowMode cur = cfg.lyricShadow != null ? cfg.lyricShadow : MusicConfig.ShadowMode.SOFT;
+				cfg.lyricShadow = vals[(cur.ordinal() + 1) % vals.length];
 				cfg.save();
 				return true;
 			}
-			if (inside(mx, my, leftX + 112, bodyY + 43, 44, 15)) {
-				cfg.lyricShadow = MusicConfig.ShadowMode.SOFT;
-				cfg.save();
-				return true;
-			}
-			if (inside(mx, my, leftX + 160, bodyY + 43, 48, 15)) {
-				cfg.lyricShadow = MusicConfig.ShadowMode.STRONG;
-				cfg.save();
-				return true;
-			}
-			if (inside(mx, my, leftX + 144, bodyY + 71, 64, 15)) {
+			if (inside(mx, my, leftX + 50, bodyY + 59, 54, 15)) {
 				cfg.lyricAllCaps = !cfg.lyricAllCaps;
+				cfg.save();
+				return true;
+			}
+			if (inside(mx, my, leftX + 108, bodyY + 59, Math.max(40, leftW - 110), 15)) {
+				cfg.lyricBgOpacity = cfg.lyricBgOpacity + 0.15f > 1.01f ? 0.25f : Math.min(1.0f, cfg.lyricBgOpacity + 0.15f);
+				cfg.save();
+				return true;
+			}
+			if (inside(mx, my, leftX + 50, bodyY + 81, 36, 15)) {
+				cfg.lyricOffsetMs = Math.max(-2000L, cfg.lyricOffsetMs - 100L);
+				cfg.save();
+				return true;
+			}
+			if (inside(mx, my, leftX + leftW - 38, bodyY + 81, 36, 15)) {
+				cfg.lyricOffsetMs = Math.min(2000L, cfg.lyricOffsetMs + 100L);
+				cfg.save();
+				return true;
+			}
+			if (inside(mx, my, leftX + 50, bodyY + 103, 52, 15)) {
+				MusicConfig.LyricAnchor[] vals = MusicConfig.LyricAnchor.values();
+				MusicConfig.LyricAnchor cur = cfg.lyricAnchor != null ? cfg.lyricAnchor : MusicConfig.LyricAnchor.TOP_CENTER;
+				cfg.lyricAnchor = vals[(cur.ordinal() + 1) % vals.length];
+				cfg.save();
+				return true;
+			}
+			if (inside(mx, my, leftX + 106, bodyY + 103, 22, 15)) {
+				cfg.lyricOffsetY = Math.max(4, cfg.lyricOffsetY - 4);
+				cfg.save();
+				return true;
+			}
+			if (inside(mx, my, leftX + leftW - 24, bodyY + 103, 22, 15)) {
+				cfg.lyricOffsetY = Math.min(160, cfg.lyricOffsetY + 4);
 				cfg.save();
 				return true;
 			}
 
 			int rightX = px + panelW - rightW - 12;
 			int ix = rightX + 10;
-			int innerW = rightW - 20;
+			int innerW = Math.max(80, rightW - 20);
+			int stepX = Math.max(12, innerW / 8);
+			int dotSize = Math.max(10, Math.min(13, stepX - 2));
 			for (int i = 0; i < LETTER_COLORS.length; i++) {
-				int col = i % 5;
-				int row = i / 5;
-				int dx = ix + col * 24;
-				int dy = bodyY + 42 + row * 22;
-				if (inside(mx, my, dx - 2, dy - 2, 20, 20)) {
+				int col = i % 8;
+				int row = i / 8;
+				int dx = ix + col * stepX;
+				int dy = bodyY + 40 + row * 20;
+				if (inside(mx, my, dx - 1, dy - 1, dotSize + 2, dotSize + 2)) {
 					cfg.lyricColor = LETTER_COLORS[i];
 					cfg.save();
 					return true;
 				}
 			}
-			if (inside(mx, my, ix, bodyY + 112, innerW, 18)) {
+			if (inside(mx, my, ix, bodyY + 106, innerW, 18)) {
 				cfg.lyricGlowBeat = !cfg.lyricGlowBeat;
 				cfg.save();
 				return true;
@@ -910,8 +1219,13 @@ public final class MusicExpandedScreen extends Screen {
 				return true;
 			}
 		} else {
-			// Search icon / Go button
-			if (inside(mx, my, leftX + leftW - 18, bodyY, 18, 16)) {
+			// Retry button in empty error state
+			if (activeTab == TabMode.ONLINE && retryBtnVisible && inside(mx, my, retryBtnX, retryBtnY, retryBtnW, retryBtnH)) {
+				triggerSearch();
+				return true;
+			}
+			// Search icon / Go button for LOCAL tab
+			if (activeTab == TabMode.LOCAL && inside(mx, my, leftX + leftW - 18, bodyY, 18, 16)) {
 				if (!searchVisible) {
 					searchVisible = true;
 					searchBox.setVisible(true);
@@ -923,15 +1237,28 @@ public final class MusicExpandedScreen extends Screen {
 			}
 
 			// Song rows
-			int listY = bodyY + 21;
-			for (int i = 0; i < MAX_ROWS; i++) {
+			int errOffsetClick = 0;
+			String errClick = manager.currentState().errorMessage();
+			if (errClick != null && !errClick.isBlank()) {
+				int lines = Math.min(2, font.split(Component.literal("Error: " + errClick), Math.max(60, leftW - 6)).size());
+				errOffsetClick = lines * 10 + 3;
+			}
+			int listY = bodyY + 21 + errOffsetClick;
+			int waveCardYClick = py + PANEL_H - 64;
+			int listHClick = Math.max(ROW_H, (waveCardYClick - 4) - listY);
+			int visibleRowsClick = Math.max(1, listHClick / ROW_H);
+			List<OnlineMusicProvider.SearchResult> shownClick = filteredOnlineResults();
+			for (int i = 0; i < visibleRowsClick; i++) {
 				int idx = playlistScroll + i;
 				int rowY = listY + i * ROW_H;
 				if (!inside(mx, my, leftX, rowY, leftW, ROW_H - 2)) {
 					continue;
 				}
-				if (activeTab == TabMode.ONLINE && idx < onlineResults.size() && provider instanceof HybridMusicProvider hybrid) {
-					hybrid.playOnlineResult(idx);
+				if (activeTab == TabMode.ONLINE && idx < shownClick.size() && provider instanceof HybridMusicProvider hybrid) {
+					int realIdx = onlineResults.indexOf(shownClick.get(idx));
+					if (realIdx >= 0) {
+						hybrid.playOnlineResult(realIdx);
+					}
 					return true;
 				}
 				if (activeTab == TabMode.LOCAL && provider != null) {
@@ -1060,13 +1387,16 @@ public final class MusicExpandedScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+		if (activeTab == TabMode.ONLINE && isSourceDropdownOpen) {
+			return true;
+		}
 		if (activeTab == TabMode.AUDIO_EQ) {
 			return false;
 		}
 		int localTotal = (MusicManager.get().provider() instanceof HybridMusicProvider hybrid)
 				? hybrid.localPlaylist().size()
 				: MusicManager.get().currentState().playlist().size();
-		int total = activeTab == TabMode.ONLINE ? onlineResults.size() : localTotal;
+		int total = activeTab == TabMode.ONLINE ? filteredOnlineResults().size() : localTotal;
 		int maxScroll = Math.max(0, total - MAX_ROWS);
 		if (scrollY < 0) {
 			playlistScroll = Math.min(maxScroll, playlistScroll + 1);
@@ -1078,6 +1408,10 @@ public final class MusicExpandedScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(KeyEvent event) {
+		if (activeTab == TabMode.ONLINE && isSourceDropdownOpen && event.key() == GLFW.GLFW_KEY_ESCAPE) {
+			isSourceDropdownOpen = false;
+			return true;
+		}
 		if (editingVolume && volBox != null && volBox.isFocused()) {
 			if (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
 				commitVolumeEdit();
@@ -1090,9 +1424,12 @@ public final class MusicExpandedScreen extends Screen {
 				return true;
 			}
 		}
-		if (searchVisible && searchBox != null && searchBox.isFocused()) {
+		if ((activeTab == TabMode.ONLINE || searchVisible) && searchBox != null && searchBox.isFocused()) {
 			if (event.key() == GLFW.GLFW_KEY_ENTER || event.key() == GLFW.GLFW_KEY_KP_ENTER) {
 				triggerSearch();
+				return true;
+			}
+			if (searchBox.keyPressed(event) || event.key() == GLFW.GLFW_KEY_BACKSPACE || event.key() == GLFW.GLFW_KEY_DELETE) {
 				return true;
 			}
 		}
@@ -1103,6 +1440,14 @@ public final class MusicExpandedScreen extends Screen {
 		return super.keyPressed(event);
 	}
 
+	@Override
+	public boolean charTyped(net.minecraft.client.input.CharacterEvent event) {
+		if ((activeTab == TabMode.ONLINE || searchVisible) && searchBox != null && searchBox.isFocused() && searchBox.charTyped(event)) {
+			return true;
+		}
+		return super.charTyped(event);
+	}
+
 	private static void applySeekAt(double mx, int barX, int barW, TrackState state, MusicProvider provider) {
 		if (state.durationMs() <= 0L) {
 			return;
@@ -1111,11 +1456,90 @@ public final class MusicExpandedScreen extends Screen {
 		provider.seekTo((long) (state.durationMs() * ratio));
 	}
 
-	private String trimText(String text, int maxW) {
-		if (font.width(text) <= maxW) {
-			return text;
+	private List<OnlineMusicProvider.SearchResult> filteredOnlineResults() {
+		if ("all".equals(onlineFilter)) {
+			return onlineResults;
 		}
-		return font.plainSubstrByWidth(text, Math.max(4, maxW - font.width("..."))) + "...";
+		List<OnlineMusicProvider.SearchResult> filtered = new java.util.ArrayList<>();
+		for (OnlineMusicProvider.SearchResult r : onlineResults) {
+			if (onlineFilter.equals(r.providerId())) {
+				filtered.add(r);
+			}
+		}
+		return filtered;
+	}
+
+	private void renderSourceDropdownPopup(GuiGraphics g, int leftX, int bodyY, int mouseX, int mouseY, int titleColor, int subColor) {
+		int dropW = 46;
+		int qW = 18;
+		int boxW = Math.max(60, leftW - dropW - qW - 6);
+		int dropX = leftX + boxW + 3;
+		int popW = 128;
+		int popX = Math.max(leftX, Math.min(dropX + dropW - popW, leftX + leftW - popW + 20));
+		int popY = bodyY + 18;
+		String[] ids = { "all", "yt", "js", "sc", "au", "bl" };
+		String[] names = { "All", "YouTube (YT)", "JioSaavn (JS)", "SoundCloud (SC)", "Audius (AU)", "Bilibili (BL)" };
+		int[] colors = { 0xFF94A3B8, 0xFFFF4D4D, 0xFF2BC5B4, 0xFFFF6B00, 0xFFA855F7, 0xFF00AEEC };
+		int popH = ids.length * 16 + 6;
+		// Solid dark-glass background + thin border so items behind never bleed through
+		g.fill(popX - 1, popY - 1, popX + popW + 1, popY + popH + 1, 0x66FFFFFF);
+		g.fill(popX, popY, popX + popW, popY + popH, 0xF20D121D);
+
+		HybridMusicProvider hybrid = (MusicManager.get().provider() instanceof HybridMusicProvider h) ? h : null;
+		String hoveredError = null;
+		for (int i = 0; i < ids.length; i++) {
+			int iy = popY + 3 + i * 16;
+			boolean sel = ids[i].equals(onlineFilter);
+			boolean hov = inside(mouseX, mouseY, popX + 2, iy, popW - 4, 15);
+			if (sel || hov) {
+				g.fill(popX + 2, iy, popX + popW - 2, iy + 15, sel ? 0x44FFFFFF : 0x28FFFFFF);
+			}
+			g.fill(popX + 6, iy + 5, popX + 10, iy + 9, colors[i]);
+			g.drawString(font, names[i], popX + 14, iy + 4, sel ? 0xFFFFFFFF : titleColor, false);
+
+			if (i > 0 && hybrid != null) {
+				var info = hybrid.onlineProviderInfo(ids[i]);
+				if (info.status() == com.daffacandi.liquidglass.client.music.audio.MusicSourceProvider.ProviderStatus.LOADING) {
+					String dots = ((System.currentTimeMillis() / 250L) % 2L == 0L) ? "..." : "..";
+					g.drawString(font, dots, popX + popW - font.width(dots) - 5, iy + 4, 0xFFFACC15, false);
+				} else if (info.status() == com.daffacandi.liquidglass.client.music.audio.MusicSourceProvider.ProviderStatus.ERROR) {
+					String errTag = "• Err";
+					g.drawString(font, errTag, popX + popW - font.width(errTag) - 5, iy + 4, 0xFFF87171, false);
+					if (hov && info.error() != null && !info.error().isBlank()) {
+						hoveredError = info.error();
+					}
+				} else if (info.status() == com.daffacandi.liquidglass.client.music.audio.MusicSourceProvider.ProviderStatus.OK) {
+					String okTag = "• " + info.count();
+					g.drawString(font, okTag, popX + popW - font.width(okTag) - 5, iy + 4, 0xFF4ADE80, false);
+				}
+			}
+		}
+		if (hoveredError != null) {
+			String tip = trimText(hoveredError, 160);
+			int tw = font.width(tip) + 8;
+			int tx = Math.min(mouseX + 6, this.width - tw - 4);
+			int ty = Math.max(4, mouseY - 14);
+			g.fill(tx, ty, tx + tw, ty + 13, 0xF0181D2B);
+			g.drawString(font, tip, tx + 4, ty + 3, 0xFFFCA5A5, false);
+		}
+	}
+
+	private static String sourceDisplayName(String id) {
+		return switch (id) {
+			case "yt" -> "YouTube";
+			case "js" -> "JioSaavn";
+			case "sc" -> "SoundCloud";
+			case "au" -> "Audius";
+			case "bl" -> "Bilibili";
+			default -> "Semua Sumber";
+		};
+	}
+
+	private String trimText(String text, int maxW) {
+		if (text == null || text.isEmpty() || font.width(text) <= maxW) {
+			return text == null ? "" : text;
+		}
+		return font.plainSubstrByWidth(text, Math.max(4, maxW - font.width("..."))).replaceAll("[.\\s…]+$", "") + "...";
 	}
 
 	private static String formatTime(long ms) {

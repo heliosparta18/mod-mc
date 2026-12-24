@@ -92,7 +92,7 @@ public final class LiveChatManager implements AutoCloseable {
 		}
 		MusicConfig cfg = MusicConfig.get();
 		cfg.chatPlatform = platform;
-		cfg.chatTarget = clean;
+		cfg.setCurrentChatTarget(clean);
 		cfg.chatEnabled = true;
 		cfg.save();
 

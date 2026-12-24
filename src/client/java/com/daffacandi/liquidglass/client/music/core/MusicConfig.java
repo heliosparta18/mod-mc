@@ -26,13 +26,45 @@ public final class MusicConfig {
 	public boolean dimInMenus = true;
 	public boolean performanceMode = false;
 
-	// Streamer Live Chat Panel
+	// Streamer Live Chat Panel (independent per platform)
 	public boolean chatEnabled = false;
 	public ChatPlatform chatPlatform = ChatPlatform.TWITCH;
 	public String chatTarget = "";
+	public String twitchChannel = "";
+	public String youtubeTarget = "";
+	public String tiktokTarget = "ws://localhost:21213/";
 
 	public enum ChatPlatform {
 		TWITCH, YOUTUBE, TIKTOK
+	}
+
+	// SoundCloud client_id cache
+	public String scClientId = "";
+
+	// SociaBuzz MediaShare HUD
+	public MediaPosition mediaPosition = MediaPosition.TOP_CENTER;
+	public float mediaScale = 1.0f;
+
+	public enum MediaPosition {
+		TOP_CENTER, TOP_LEFT, TOP_RIGHT
+	}
+
+	public String currentChatTarget() {
+		return switch (chatPlatform) {
+			case TWITCH -> twitchChannel;
+			case YOUTUBE -> youtubeTarget;
+			case TIKTOK -> tiktokTarget;
+		};
+	}
+
+	public void setCurrentChatTarget(String val) {
+		String clean = val == null ? "" : val.trim();
+		switch (chatPlatform) {
+			case TWITCH -> twitchChannel = clean;
+			case YOUTUBE -> youtubeTarget = clean;
+			case TIKTOK -> tiktokTarget = clean.isEmpty() ? "ws://localhost:21213/" : clean;
+		}
+		chatTarget = clean;
 	}
 
 	// 3-Band EQ (-12 dB .. +12 dB) & Audio Effects
@@ -45,15 +77,28 @@ public final class MusicConfig {
 	public float reverb = 0.0f;        // 0.0 .. 1.0
 	public boolean vocalBoost = false;
 
-	// Karaoke Lyrics Style
+	// Karaoke Lyrics Style & Sync
+	public static final java.util.List<String> LYRIC_FONTS = java.util.List.of(
+			"Default", "Bold", "Italic", "Bold Italic", "Uniform",
+			"Illager", "Modern Sans", "Monospace", "Pixel Retro", "Rounded"
+	);
+
 	public ShadowMode lyricShadow = ShadowMode.SOFT;
 	public boolean lyricAllCaps = true;
 	public int lyricColor = 0xFFFFFFFF;
 	public boolean lyricGlowBeat = true;
 	public String lyricFont = "Default";
+	public long lyricOffsetMs = 0L;
+	public float lyricBgOpacity = 0.90f;
+	public LyricAnchor lyricAnchor = LyricAnchor.TOP_CENTER;
+	public int lyricOffsetY = 8;
+
+	public enum LyricAnchor {
+		TOP_CENTER, TOP_LEFT, TOP_RIGHT
+	}
 
 	public enum ShadowMode {
-		OFF, SOFT, STRONG
+		OFF, SOFT, STRONG, OUTLINE, NEON
 	}
 
 	public enum HudCorner {
@@ -153,12 +198,34 @@ public final class MusicConfig {
 		if (lyricFont == null || lyricFont.isBlank()) {
 			lyricFont = "Default";
 		}
+		lyricOffsetMs = Math.max(-2000L, Math.min(2000L, lyricOffsetMs));
+		lyricBgOpacity = Math.max(0.15f, Math.min(1.0f, lyricBgOpacity));
+		if (lyricAnchor == null) {
+			lyricAnchor = LyricAnchor.TOP_CENTER;
+		}
+		lyricOffsetY = Math.max(4, Math.min(160, lyricOffsetY));
 		if (chatPlatform == null) {
 			chatPlatform = ChatPlatform.TWITCH;
 		}
 		if (chatTarget == null) {
 			chatTarget = "";
 		}
+		if (twitchChannel == null) {
+			twitchChannel = "";
+		}
+		if (youtubeTarget == null) {
+			youtubeTarget = "";
+		}
+		if (tiktokTarget == null || tiktokTarget.isBlank()) {
+			tiktokTarget = "ws://localhost:21213/";
+		}
+		if (scClientId == null) {
+			scClientId = "";
+		}
+		if (mediaPosition == null) {
+			mediaPosition = MediaPosition.TOP_CENTER;
+		}
+		mediaScale = Math.max(0.6f, Math.min(1.6f, mediaScale));
 		if (musicFolder == null || musicFolder.isBlank()) {
 			musicFolder = "clarity-music";
 		}

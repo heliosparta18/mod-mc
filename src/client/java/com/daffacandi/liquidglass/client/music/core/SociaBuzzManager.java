@@ -93,6 +93,7 @@ public final class SociaBuzzManager implements AutoCloseable {
 	private volatile boolean hudEnabled = true;
 	private volatile boolean mediaShareEnabled = true;
 	private volatile boolean mediaPlaying = false;
+	private volatile String activeMediaTitle = "";
 	private volatile String statusText = "Stopped";
 
 	private SociaBuzzManager() {
@@ -130,6 +131,10 @@ public final class SociaBuzzManager implements AutoCloseable {
 
 	public boolean isMediaPlaying() {
 		return mediaPlaying;
+	}
+
+	public String activeMediaTitle() {
+		return activeMediaTitle;
 	}
 
 	@Nullable
@@ -312,7 +317,8 @@ public final class SociaBuzzManager implements AutoCloseable {
 	}
 
 	public void triggerTestMediaShare() {
-		pushDonation("MediaTester", "Rp 50.000", "Alan Walker - Force");
+		pushDonation("MediaTester", "IDR 50.000", "Sukses selalu ya!");
+		activeMediaTitle = "Alan Walker - Force";
 		if (mediaShareEnabled) {
 			playMediaShare("https://www.youtube.com/watch?v=lqYQXIt4SpA");
 		}
@@ -346,6 +352,7 @@ public final class SociaBuzzManager implements AutoCloseable {
 				}
 				pushDonation(supporter, formattedAmt, message);
 				if (mediaShareEnabled && !mediaUrl.isEmpty()) {
+					activeMediaTitle = optStr(obj, "media_title", "YouTube MediaShare");
 					playMediaShare(mediaUrl);
 				}
 			}
@@ -379,31 +386,46 @@ public final class SociaBuzzManager implements AutoCloseable {
 		return o.has(key) && !o.get(key).isJsonNull() ? o.get(key).getAsString() : fallback;
 	}
 
+	@Nullable
+	private volatile String cachedTestStreamUrl;
+
 	private void playMediaShare(String youtubeUrl) {
 		skipMediaShare();
 		mediaExecutor.submit(() -> {
 			String ytDlp = findTool("yt-dlp.exe", "yt-dlp");
 			String ffmpeg = findTool("ffmpeg.exe", "ffmpeg");
-			if (ytDlp == null || ffmpeg == null) {
-				return;
-			}
 			mediaStop.set(false);
 			mediaPlaying = true;
 			SourceDataLine line = null;
 			Process ff = null;
 			try {
-				// Resolve direct 360p MP4 stream URL once so both audio and video ffmpeg processes stay synced
-				Process urlProc = new ProcessBuilder(
-						ytDlp, "--no-warnings", "--socket-timeout", "8", "-f", "best[height<=360]/best", "-g", youtubeUrl
-				).start();
-				mediaYtDlp = urlProc;
-				String streamUrl;
-				try (BufferedReader br = new BufferedReader(new InputStreamReader(urlProc.getInputStream(), StandardCharsets.UTF_8))) {
-					streamUrl = br.readLine();
+				String streamUrl = null;
+				if (ytDlp != null && ffmpeg != null) {
+					streamUrl = "https://www.youtube.com/watch?v=lqYQXIt4SpA".equals(youtubeUrl) ? cachedTestStreamUrl : null;
+					if (streamUrl == null) {
+						try {
+							Process urlProc = new ProcessBuilder(
+									ytDlp, "--no-warnings", "--socket-timeout", "6", "-f", "best[height<=360]/best", "-g", youtubeUrl
+							).start();
+							mediaYtDlp = urlProc;
+							try (BufferedReader br = new BufferedReader(new InputStreamReader(urlProc.getInputStream(), StandardCharsets.UTF_8))) {
+								streamUrl = br.readLine();
+							}
+							urlProc.waitFor();
+							mediaYtDlp = null;
+							if (streamUrl != null && streamUrl.startsWith("http")
+									&& "https://www.youtube.com/watch?v=lqYQXIt4SpA".equals(youtubeUrl)) {
+								cachedTestStreamUrl = streamUrl.trim();
+							}
+						} catch (Throwable ignored) {
+							mediaYtDlp = null;
+						}
+					}
 				}
-				urlProc.waitFor();
-				mediaYtDlp = null;
-				if (streamUrl == null || !streamUrl.startsWith("http") || mediaStop.get()) {
+				if (streamUrl == null || !streamUrl.startsWith("http")) {
+					if (!mediaStop.get()) {
+						runBuiltInVideoFallback();
+					}
 					return;
 				}
 				final String finalUrl = streamUrl.trim();
@@ -484,6 +506,40 @@ public final class SociaBuzzManager implements AutoCloseable {
 				vf.destroyForcibly();
 			}
 			videoFfmpeg = null;
+		}
+	}
+
+	private void runBuiltInVideoFallback() {
+		byte[] frame = new byte[VIDEO_FRAME_BYTES];
+		long startMs = System.currentTimeMillis();
+		int tick = 0;
+		while (!mediaStop.get() && (System.currentTimeMillis() - startMs) < 8000L) {
+			float t = tick * 0.14f;
+			int idx = 0;
+			for (int y = 0; y < VIDEO_H; y++) {
+				float ny = (float) y / VIDEO_H;
+				for (int x = 0; x < VIDEO_W; x++) {
+					float nx = (float) x / VIDEO_W;
+					double wave = Math.sin(nx * 10.0 + t) * Math.cos(ny * 6.0 - t * 0.7);
+					int bar = (x / 10) % 16;
+					double barH = 0.25 + 0.55 * Math.abs(Math.sin(t * 1.4 + bar * 0.6));
+					boolean inBar = (1.0f - ny) < barH && (x % 10) < 7;
+					int r = (int) Math.max(12, Math.min(255, 34 + 60 * (0.5 + 0.5 * wave) + (inBar ? 90 : 0)));
+					int g = (int) Math.max(18, Math.min(255, 48 + 90 * nx + (inBar ? 110 : 0)));
+					int b = (int) Math.max(36, Math.min(255, 96 + 110 * (1.0f - ny) + (inBar ? 60 : 0)));
+					frame[idx++] = (byte) r;
+					frame[idx++] = (byte) g;
+					frame[idx++] = (byte) b;
+					frame[idx++] = (byte) 255;
+				}
+			}
+			latestVideoFrame.set(frame.clone());
+			tick++;
+			try {
+				Thread.sleep(66L);
+			} catch (InterruptedException e) {
+				break;
+			}
 		}
 	}
 
