@@ -158,12 +158,19 @@ public final class OnlineMusicProvider implements MusicProvider {
 		MusicSourceProvider.TrackCandidate cand = candidateMap.get(item.id());
 
 		MusicSourceProvider.ResolvedStream resolved = null;
-		try {
-			if (cand != null) {
-				resolved = fetcher.resolveStream(cand);
+		// 2. Fast pure-HTTP exact match (JS/SC) for YT clicks -> starts in ~1-2s without spawning yt-dlp.exe
+		if ("yt".equals(item.providerId()) && cand != null) {
+			resolved = fetcher.tryFastExactMatchForYt(cand);
+		}
+		// 3. Standard resolver (yt-dlp / provider HTTP) if no fast exact match
+		if (resolved == null && seq == playSeq.get()) {
+			try {
+				if (cand != null) {
+					resolved = fetcher.resolveStream(cand);
+				}
+			} catch (Exception e) {
+				LOGGER.warn("[OnlineNativeAudio] Gagal resolve stream {}: {}", item.badgeCode(), e.getMessage());
 			}
-		} catch (Exception e) {
-			LOGGER.warn("[OnlineNativeAudio] Gagal resolve stream {}: {}", item.badgeCode(), e.getMessage());
 		}
 
 		if (seq != playSeq.get()) return;
@@ -177,6 +184,33 @@ public final class OnlineMusicProvider implements MusicProvider {
 		// Save to disk cache in background so the next play is instant
 		fetcher.cacheAudioAsync(item.id(), streamUrl, headers);
 		playWithNativeFfmpeg(item, idx, seq, streamUrl, headers, false);
+	}
+
+	private void preCacheNextTrack(int nextIdx, long seq) {
+		if (results.isEmpty() || nextIdx < 0) return;
+		int wrapped = nextIdx % results.size();
+		SearchResult nextItem = results.get(wrapped);
+		if (fetcher.getCachedAudioFile(nextItem.id()) != null) return;
+		MusicSourceProvider.TrackCandidate nextCand = candidateMap.get(nextItem.id());
+		if (nextCand == null) return;
+		resolveExec.execute(() -> {
+			if (seq != playSeq.get()) return;
+			try {
+				MusicSourceProvider.ResolvedStream rs = null;
+				if ("yt".equals(nextItem.providerId())) {
+					rs = fetcher.tryFastExactMatchForYt(nextCand);
+				}
+				if (rs == null && seq == playSeq.get()) {
+					rs = fetcher.resolveStream(nextCand);
+				}
+				if (rs != null && rs.url() != null && !rs.url().isBlank()) {
+					fetcher.cacheAudioAsync(nextItem.id(), rs.url(), rs.httpHeaders());
+					LOGGER.info("[OnlineNativeAudio] Pre-cached next track: {}", nextItem.title());
+				}
+			} catch (Exception e) {
+				LOGGER.debug("[OnlineNativeAudio] Pre-cache next skipped: {}", e.getMessage());
+			}
+		});
 	}
 
 	private void playWithNativeFfmpeg(SearchResult item, int idx, long seq, String uri,
@@ -198,6 +232,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 				if (durationMs > 0L) currentDurationMs = durationMs;
 				lastError = null;
 				publishState(item, idx, audio.currentTimeMs(), null);
+				preCacheNextTrack(idx + 1, seq);
 			}
 
 			@Override

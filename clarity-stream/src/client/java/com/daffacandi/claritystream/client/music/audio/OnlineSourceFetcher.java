@@ -957,6 +957,59 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 		}
 	}
 
+	@Nullable
+	public ResolvedStream tryFastExactMatchForYt(TrackCandidate ytTrack) {
+		if (ytTrack == null) return null;
+		String rawTitle = ytTrack.title()
+				.replaceAll("(?i)\\s*[\\(\\[](official|lyric|lyrics|audio|video|mv|hd|4k|visualizer|remaster|remix).*?[\\)\\]]", "")
+				.trim();
+		String cleanArtist = ytTrack.artist()
+				.replaceAll("(?i)\\s*-\\s*topic$", "")
+				.replaceAll("(?i)\\s*(vevo|official)$", "")
+				.trim();
+		// If title is formatted "Artist - Song", split cleanly
+		if (rawTitle.contains(" - ")) {
+			String[] parts = rawTitle.split(" - ", 2);
+			if (parts[0].trim().length() >= 2 && parts[1].trim().length() >= 2) {
+				cleanArtist = parts[0].trim();
+				rawTitle = parts[1].trim();
+			}
+		}
+		String titleNorm = rawTitle.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "").trim();
+		String artistNorm = cleanArtist.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "").trim();
+		if (titleNorm.length() < 2 || artistNorm.length() < 2) return null;
+		String q = (cleanArtist + " " + rawTitle).trim();
+		String[] artistTokens = artistNorm.split("\\s+");
+
+		for (String fastPid : new String[] { "js", "sc" }) {
+			MusicSourceProvider fb = providerById.get(fastPid);
+			if (fb == null) continue;
+			try {
+				List<TrackCandidate> matches = fb.search(q, 6);
+				for (TrackCandidate m : matches) {
+					String mt = m.title().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "").trim();
+					String ma = m.artist().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "").trim();
+					boolean titleHit = mt.contains(titleNorm) || titleNorm.contains(mt);
+					boolean artistHit = ma.contains(artistTokens[0]) || mt.contains(artistTokens[0]);
+					// Avoid 30s snippets or wildly wrong duration when duration is known
+					boolean durOk = ytTrack.durationMs() < 30_000L || m.durationMs() < 30_000L
+							|| Math.abs(m.durationMs() - ytTrack.durationMs()) <= 20_000L;
+					if (titleHit && artistHit && durOk) {
+						ResolvedStream rs = resolveStream(m);
+						if (rs != null && rs.url() != null && !rs.url().isBlank()) {
+							LOGGER.info("[ClarityFast][YT->{}] Exact match '{}' by '{}' -> '{}' by '{}'",
+									fastPid.toUpperCase(Locale.ROOT), ytTrack.title(), ytTrack.artist(), m.title(), m.artist());
+							return rs;
+						}
+					}
+				}
+			} catch (Exception e) {
+				LOGGER.debug("[ClarityFast][YT->{}] skipped: {}", fastPid.toUpperCase(Locale.ROOT), e.getMessage());
+			}
+		}
+		return null;
+	}
+
 	private ResolvedStream resolveFullAudioBridge(TrackCandidate track, @Nullable String previewFallback) throws Exception {
 		String q = (track.artist() + " " + track.title()).trim();
 		String artistNorm = track.artist().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "").trim();
