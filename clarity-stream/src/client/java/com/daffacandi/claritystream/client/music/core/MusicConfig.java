@@ -202,15 +202,31 @@ public final class MusicConfig {
 	public MediaPosition mediaPosition = MediaPosition.TOP_CENTER;
 	public float mediaScale = 1.0f;
 	public boolean mediaBadgeEnabled = true;
+	public BadgeStyle mediaBadgeStyle = BadgeStyle.CLEAN_TEXT;
+	public BadgePosition mediaBadgePosition = BadgePosition.TOP_RIGHT;
 	public AlertPosition alertPosition = AlertPosition.RIGHT;
 	public String alertBannerText = "NEW DONATION!";
 	public boolean ttsEnabled = true;
 	public float ttsVolume = 0.85f;
 	public String ttsTemplate = "SociaBuzz, {amount} dari {name}. Pesan: {message}.";
 	public boolean goalEnabled = true;
+	public boolean goalBoxBg = false;
+	public GoalPosition goalPosition = GoalPosition.BOTTOM_LEFT;
 	public String goalTitle = "Upgrade Device";
 	public long goalCurrent = 0L;
 	public long goalTarget = 500000L;
+
+	public enum BadgeStyle {
+		CLEAN_TEXT, GLASS_PILL
+	}
+
+	public enum BadgePosition {
+		TOP_RIGHT, TOP_LEFT, BOTTOM_RIGHT
+	}
+
+	public enum GoalPosition {
+		BOTTOM_LEFT, RIGHT_HOTBAR, TOP_RIGHT, BOTTOM_RIGHT
+	}
 
 	public enum MediaPosition {
 		TOP_CENTER, TOP_LEFT, TOP_RIGHT
@@ -397,6 +413,15 @@ public final class MusicConfig {
 			mediaPosition = MediaPosition.TOP_CENTER;
 		}
 		mediaScale = Math.max(0.6f, Math.min(1.6f, mediaScale));
+		if (mediaBadgeStyle == null) {
+			mediaBadgeStyle = BadgeStyle.CLEAN_TEXT;
+		}
+		if (mediaBadgePosition == null) {
+			mediaBadgePosition = BadgePosition.TOP_RIGHT;
+		}
+		if (goalPosition == null) {
+			goalPosition = GoalPosition.BOTTOM_LEFT;
+		}
 		if (alertPosition == null) {
 			alertPosition = AlertPosition.RIGHT;
 		}
@@ -429,7 +454,7 @@ public final class MusicConfig {
 		bubblePitchShift = Math.max(-6, Math.min(6, bubblePitchShift));
 		gradientSpeed = Math.max(0.1f, Math.min(3.0f, gradientSpeed));
 		if (gradientPreset == null || gradientPreset.isBlank()) gradientPreset = "Obsidian Glass";
-		customGradMode = Math.max(0, Math.min(3, customGradMode));
+		customGradMode = Math.max(0, Math.min(2, customGradMode));
 		colorWheelTarget = Math.max(0, Math.min(COLOR_TARGET_NAMES.length - 1, colorWheelTarget));
 		customOpacity = Math.max(0.05f, Math.min(1.0f, customOpacity));
 		ensureColorTargets();

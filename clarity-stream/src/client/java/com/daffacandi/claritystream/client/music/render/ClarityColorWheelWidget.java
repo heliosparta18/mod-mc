@@ -119,7 +119,7 @@ public final class ClarityColorWheelWidget implements AutoCloseable {
 	public void render(GuiGraphics g, Font font, int x, int y, int size,
 					   int[] stopsArgb, int stopCount, int mx, int my, float alpha) {
 		ensureTexture();
-		int clampedStops = Math.max(1, Math.min(3, stopCount));
+		int clampedStops = Math.max(1, Math.min(2, stopCount));
 		if (activeStop >= clampedStops) activeStop = 0;
 
 		float cx = x + size * 0.5f;
@@ -130,19 +130,15 @@ public final class ClarityColorWheelWidget implements AutoCloseable {
 		int tint = (Math.max(0, Math.min(255, Math.round(alpha * 255))) << 24) | 0x00FFFFFF;
 		g.blit(RenderPipelines.GUI_TEXTURED, WHEEL_TEX_ID, x, y, 0.0f, 0.0f, size, size, TEX_SIZE, TEX_SIZE, TEX_SIZE, TEX_SIZE, tint);
 
-		// Draw subtle connecting line between gradient stops
-		if (clampedStops >= 2) {
+		// Draw subtle connecting line between A and B
+		if (clampedStops == 2) {
 			float[] p0 = argbToWheelXY(stopsArgb[0], cx, cy, innerR);
 			float[] p1 = argbToWheelXY(stopsArgb[1], cx, cy, innerR);
-			drawDottedLine(g, p0[0], p0[1], p1[0], p1[1], ClarityTheme.withAlpha(0x66FFFFFF, alpha));
-			if (clampedStops == 3) {
-				float[] p2 = argbToWheelXY(stopsArgb[2], cx, cy, innerR);
-				drawDottedLine(g, p1[0], p1[1], p2[0], p2[1], ClarityTheme.withAlpha(0x66FFFFFF, alpha));
-			}
+			drawDottedLine(g, p0[0], p0[1], p1[0], p1[1], ClarityTheme.withAlpha(0x77FFFFFF, alpha));
 		}
 
-		// Render pucks (A, B, C)
-		String[] labels = { "A", "B", "C" };
+		// Render pucks (A, B only)
+		String[] labels = { "A", "B" };
 		for (int i = 0; i < clampedStops; i++) {
 			float[] p = argbToWheelXY(stopsArgb[i], cx, cy, innerR);
 			int px = Math.round(p[0]);
@@ -194,7 +190,7 @@ public final class ClarityColorWheelWidget implements AutoCloseable {
 	}
 
 	public boolean mouseClicked(double mx, double my, int x, int y, int size, int[] stopsArgb, int stopCount) {
-		int clampedStops = Math.max(1, Math.min(3, stopCount));
+		int clampedStops = Math.max(1, Math.min(2, stopCount));
 		int barY = y + size + 5;
 		if (mx >= x && mx <= x + size && my >= barY - 2 && my <= barY + 9) {
 			draggingValue = true;

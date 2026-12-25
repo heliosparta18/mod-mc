@@ -61,11 +61,10 @@ public final class ClarityGradientTheme {
 	private static GradientPreset toPreset(String name, int a, int b, int c, int modeIdx) {
 		ColorMode mode = switch (modeIdx) {
 			case 0 -> ColorMode.SOLID;
-			case 2 -> ColorMode.LINEAR_3_STOP;
-			case 3 -> ColorMode.ANIMATED_FLOW;
+			case 2 -> ColorMode.ANIMATED_FLOW;
 			default -> ColorMode.LINEAR_2_STOP;
 		};
-		return new GradientPreset(name, a, b, c, mode);
+		return new GradientPreset(name, a, b, a, mode);
 	}
 
 	public static int lerpArgb(int c1, int c2, float t) {
@@ -82,17 +81,10 @@ public final class ClarityGradientTheme {
 	public static int sample(GradientPreset preset, float t, float speed, boolean animate) {
 		float u = Math.max(0.0f, Math.min(1.0f, t));
 		if (animate && preset.mode() == ColorMode.ANIMATED_FLOW) {
-			float phase = (float) ((System.currentTimeMillis() * 0.0005 * Math.max(0.1f, speed)) % 1.0);
+			float phase = (float) ((System.currentTimeMillis() * 0.00055 * Math.max(0.1f, speed)) % 1.0);
 			u = (u + phase) % 1.0f;
-			if (u > 0.5f) u = 1.0f - (u - 0.5f) * 2.0f;
-			else u = u * 2.0f;
+			u = u <= 0.5f ? u * 2.0f : 1.0f - (u - 0.5f) * 2.0f;
 		}
-		return switch (preset.mode()) {
-			case SOLID -> preset.colorA();
-			case LINEAR_3_STOP, ANIMATED_FLOW -> u < 0.5f
-					? lerpArgb(preset.colorA(), preset.colorB(), u * 2.0f)
-					: lerpArgb(preset.colorB(), preset.colorC(), (u - 0.5f) * 2.0f);
-			default -> lerpArgb(preset.colorA(), preset.colorB(), u);
-		};
+		return preset.mode() == ColorMode.SOLID ? preset.colorA() : lerpArgb(preset.colorA(), preset.colorB(), u);
 	}
 }

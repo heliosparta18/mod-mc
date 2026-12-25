@@ -68,14 +68,22 @@ public final class SociaBuzzOverlay {
 		int screenH = g.guiHeight();
 		boolean tooltipLikelyActive = TOOLTIP_MOD_LOADED && mc.hitResult != null && mc.hitResult.getType() != HitResult.Type.MISS;
 
-		// Optional mini status badge (top-left, compact)
+		// Optional mini status badge (default: Top-Right clean text, avoids FPS counter at Top-Left)
 		if (mCfg.mediaBadgeEnabled && sb.isMediaShareEnabled() && !mc.gui.getDebugOverlay().showDebugScreen()) {
-			String badge = sb.isQueuePaused() ? "MEDIA SHARE: PAUSED" : "MEDIA SHARE: ON";
-			int bw = font.width(badge) + 12;
-			int col = sb.isQueuePaused() ? 0xFFFACC15 : 0xFF4ADE80;
-			GlassRenderer.renderGlassPanelWithColor(g, 8, 8, bw, 14, 7.0f, 0xB80B0E14, 0.2f);
-			g.fill(12, 13, 15, 16, col);
-			g.drawString(font, badge, 18, 11, 0xFFF8FAFC, false);
+			String badge = sb.isQueuePaused() ? "MEDIA SHARE PAUSED" : "MEDIA SHARE ON";
+			int textW = font.width(badge);
+			int bx = switch (mCfg.mediaBadgePosition) {
+				case TOP_LEFT -> 10;
+				case TOP_RIGHT, BOTTOM_RIGHT -> Math.max(10, screenW - textW - 18);
+			};
+			int by = mCfg.mediaBadgePosition == MusicConfig.BadgePosition.BOTTOM_RIGHT
+					? Math.max(10, screenH - 22) : 10;
+			int dotCol = sb.isQueuePaused() ? 0xFFFACC15 : 0xFF4ADE80;
+			if (mCfg.mediaBadgeStyle == MusicConfig.BadgeStyle.GLASS_PILL) {
+				GlassRenderer.renderGlassPanelWithColor(g, bx - 6, by - 3, textW + 18, 14, 7.0f, 0xB80B0E14, 0.2f);
+			}
+			g.fill(bx, by + 2, bx + 4, by + 6, dotCol);
+			g.drawString(font, badge, bx + 7, by, 0xFFF8FAFC, true);
 		}
 
 		// Poll video frame when MediaShare is running
@@ -207,25 +215,36 @@ public final class SociaBuzzOverlay {
 		String pctStr = String.format(Locale.ROOT, "%.1f%%", pct * 100.0f);
 		String numLine = ID_NUM.format(Math.round(displayGoal)) + " / " + ID_NUM.format(target) + " (" + pctStr + ")";
 
-		int barW = 148;
+		int barW = 136;
 		int boxH = 30;
-		int px = Math.max(10, screenW - barW - 10);
-		int py = Math.max(10, screenH - boxH - 8);
+		int px = switch (mCfg.goalPosition) {
+			case BOTTOM_LEFT -> 12;
+			case RIGHT_HOTBAR -> Math.min(screenW - barW - 10, (screenW / 2) + 98);
+			case TOP_RIGHT, BOTTOM_RIGHT -> Math.max(10, screenW - barW - 12);
+		};
+		int py = switch (mCfg.goalPosition) {
+			case TOP_RIGHT -> 28;
+			case RIGHT_HOTBAR -> Math.max(10, screenH - 36);
+			case BOTTOM_LEFT, BOTTOM_RIGHT -> Math.max(10, screenH - boxH - 12);
+		};
 
-		renderer.renderPanel(g, px, py, barW, boxH, goalAlpha * 0.88f, 8.0f, glassCfg);
-		String title = trim(font, mCfg.goalTitle, barW - 12);
-		g.drawString(font, title, px + (barW - font.width(title)) / 2, py + 4, withAlpha(0xFFF8FAFC, goalAlpha), true);
-
-		int trackX = px + 6;
-		int trackY = py + 15;
-		int trackW = barW - 12;
-		g.fill(trackX, trackY, trackX + trackW, trackY + 9, withAlpha(0x55000000, goalAlpha));
-		int fillW = Math.round(trackW * pct);
-		if (fillW > 0) {
-			GradientRenderer.fillHorizontalGradient(g, trackX, trackY, fillW, 9, grad, mCfg.gradientSpeed, goalAlpha * 0.95f);
+		if (mCfg.goalBoxBg) {
+			renderer.renderPanel(g, px - 5, py - 4, barW + 10, boxH + 6, goalAlpha * 0.80f, 8.0f, glassCfg);
 		}
-		String numTrim = trim(font, numLine, trackW - 4);
-		g.drawString(font, numTrim, trackX + (trackW - font.width(numTrim)) / 2, trackY + 1, withAlpha(0xFFFFFFFF, goalAlpha), true);
+		String title = trim(font, mCfg.goalTitle, barW);
+		g.drawString(font, title, px + (barW - font.width(title)) / 2, py, withAlpha(0xFF4ADE80, goalAlpha), true);
+
+		// Clean slim 5px rounded progress bar with 2-color green gradient
+		int trackY = py + 11;
+		g.fill(px, trackY, px + barW, trackY + 5, withAlpha(0x77000000, goalAlpha));
+		int fillW = Math.round(barW * pct);
+		if (fillW > 0) {
+			ClarityGradientTheme.GradientPreset goalGrad = new ClarityGradientTheme.GradientPreset(
+					"Goal", 0xFF22C55E, 0xFF84CC16, 0xFF22C55E, ClarityGradientTheme.ColorMode.LINEAR_2_STOP);
+			GradientRenderer.fillHorizontalGradient(g, px, trackY, fillW, 5, goalGrad, 1.0f, goalAlpha);
+		}
+		String numTrim = trim(font, numLine, barW + 8);
+		g.drawString(font, numTrim, px + (barW - font.width(numTrim)) / 2, trackY + 8, withAlpha(0xFFFACC15, goalAlpha), true);
 	}
 
 	private static void uploadVideoFrame(Minecraft mc, byte[] rgba) {

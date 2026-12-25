@@ -880,19 +880,27 @@ public final class MusicExpandedScreen extends Screen {
 		renderPillTab(g, x + (thirdW + 4) * 2, y + 74, thirdW, 15, "TTS:" + (mCfg.ttsEnabled ? "ON" : "OFF"),
 				mCfg.ttsEnabled, inside(mx, my, x + (thirdW + 4) * 2, y + 74, thirdW, 15), openAnim);
 
-		// Row 5: Goal Bar | Badge MS | Reset Goal
+		// Row 5: Goal Bar | Goal Pos | Goal BG
 		renderPillTab(g, x, y + 93, thirdW, 15, "Goal:" + (mCfg.goalEnabled ? "ON" : "OFF"),
 				mCfg.goalEnabled, inside(mx, my, x, y + 93, thirdW, 15), openAnim);
-		renderPillTab(g, x + thirdW + 4, y + 93, thirdW, 15, "Bdg:" + (mCfg.mediaBadgeEnabled ? "ON" : "OFF"),
-				mCfg.mediaBadgeEnabled, inside(mx, my, x + thirdW + 4, y + 93, thirdW, 15), openAnim);
+		String gPosShort = switch (mCfg.goalPosition) {
+			case BOTTOM_LEFT -> "G:B-Kiri";
+			case RIGHT_HOTBAR -> "G:Hotbar";
+			case TOP_RIGHT -> "G:A-Knn";
+			case BOTTOM_RIGHT -> "G:B-Knn";
+		};
+		renderWhitePill(g, x + thirdW + 4, y + 93, thirdW, 15, gPosShort,
+				inside(mx, my, x + thirdW + 4, y + 93, thirdW, 15), openAnim);
 		renderWhitePill(g, x + (thirdW + 4) * 2, y + 93, thirdW, 15, "Reset Goal",
 				inside(mx, my, x + (thirdW + 4) * 2, y + 93, thirdW, 15), openAnim);
 
-		// Row 6: Alert pos | MediaShare pos
-		renderWhitePill(g, x, y + 112, halfW, 15, "Alert: " + mCfg.alertPosition.name(),
-				inside(mx, my, x, y + 112, halfW, 15), openAnim);
-		renderWhitePill(g, x + halfW + 4, y + 112, halfW, 15, "MS: " + mCfg.mediaPosition.name().replace("TOP_", ""),
-				inside(mx, my, x + halfW + 4, y + 112, halfW, 15), openAnim);
+		// Row 6: Alert pos | MediaShare pos | Badge toggle
+		renderWhitePill(g, x, y + 112, thirdW, 15, "A:" + mCfg.alertPosition.name(),
+				inside(mx, my, x, y + 112, thirdW, 15), openAnim);
+		renderWhitePill(g, x + thirdW + 4, y + 112, thirdW, 15, "MS:" + mCfg.mediaPosition.name().replace("TOP_", ""),
+				inside(mx, my, x + thirdW + 4, y + 112, thirdW, 15), openAnim);
+		renderPillTab(g, x + (thirdW + 4) * 2, y + 112, thirdW, 15, "Bdg:" + (mCfg.mediaBadgeEnabled ? (mCfg.mediaBadgeStyle == MusicConfig.BadgeStyle.CLEAN_TEXT ? "Txt" : "Pil") : "OFF"),
+				mCfg.mediaBadgeEnabled, inside(mx, my, x + (thirdW + 4) * 2, y + 112, thirdW, 15), openAnim);
 	}
 
 	private void renderSociaBuzzRightPanel(GuiGraphics g, int x, int y, int titleCol, int subCol) {
@@ -1237,9 +1245,10 @@ public final class MusicExpandedScreen extends Screen {
 				return true;
 			}
 			if (inside(mx, my, leftX + thirdW + 4, bodyY + 93, thirdW, 15)) {
-				mCfg.mediaBadgeEnabled = !mCfg.mediaBadgeEnabled;
+				var vals = MusicConfig.GoalPosition.values();
+				mCfg.goalPosition = vals[(mCfg.goalPosition.ordinal() + 1) % vals.length];
 				mCfg.save();
-				BubbleSfxEngine.get().play(mCfg.mediaBadgeEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
+				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
 				return true;
 			}
 			if (inside(mx, my, leftX + (thirdW + 4) * 2, bodyY + 93, thirdW, 15)) {
@@ -1248,18 +1257,31 @@ public final class MusicExpandedScreen extends Screen {
 				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.POPUP_CLOSE);
 				return true;
 			}
-			if (inside(mx, my, leftX, bodyY + 112, halfW, 15)) {
+			if (inside(mx, my, leftX, bodyY + 112, thirdW, 15)) {
 				var vals = MusicConfig.AlertPosition.values();
 				mCfg.alertPosition = vals[(mCfg.alertPosition.ordinal() + 1) % vals.length];
 				mCfg.save();
 				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
 				return true;
 			}
-			if (inside(mx, my, leftX + halfW + 4, bodyY + 112, halfW, 15)) {
+			if (inside(mx, my, leftX + thirdW + 4, bodyY + 112, thirdW, 15)) {
 				var vals = MusicConfig.MediaPosition.values();
 				mCfg.mediaPosition = vals[(mCfg.mediaPosition.ordinal() + 1) % vals.length];
 				mCfg.save();
 				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+				return true;
+			}
+			if (inside(mx, my, leftX + (thirdW + 4) * 2, bodyY + 112, thirdW, 15)) {
+				if (!mCfg.mediaBadgeEnabled) {
+					mCfg.mediaBadgeEnabled = true;
+					mCfg.mediaBadgeStyle = MusicConfig.BadgeStyle.CLEAN_TEXT;
+				} else if (mCfg.mediaBadgeStyle == MusicConfig.BadgeStyle.CLEAN_TEXT) {
+					mCfg.mediaBadgeStyle = MusicConfig.BadgeStyle.GLASS_PILL;
+				} else {
+					mCfg.mediaBadgeEnabled = false;
+				}
+				mCfg.save();
+				BubbleSfxEngine.get().play(mCfg.mediaBadgeEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
 				return true;
 			}
 			// Right panel Replay buttons
@@ -1888,12 +1910,13 @@ public final class MusicExpandedScreen extends Screen {
 		g.drawString(font, trimText(header, ow), ox + 2, y + 1, ClarityTheme.ACCENT, false);
 
 		switch (settingsCat) {
-			case 0 -> { // Tema & Gradasi (Per-Target Color Wheel Binding)
+			case 0 -> { // Tema & Gradasi (Per-Target 2-Color Wheel Binding)
 				String targetName = MusicConfig.COLOR_TARGET_NAMES[mCfg.colorWheelTarget];
 				MusicConfig.TargetGrad tg = mCfg.targetGrad(mCfg.colorWheelTarget);
 				renderPillTab(g, ox, y + 14, ow, 16, "Target: " + targetName, tg.enabled, inside(mx, my, ox, y + 14, ow, 16), openAnim);
-				String[] gradModes = { "Solid (1)", "2-Stop (2)", "3-Stop (3)", "Flow (3)" };
-				renderWhitePill(g, ox, y + 34, ow, 16, "Mode: " + gradModes[tg.mode % 4], inside(mx, my, ox, y + 34, ow, 16), openAnim);
+				String[] gradModes = { "Solid (1)", "2-Stop (2)", "Flow A↔B" };
+				renderWhitePill(g, ox, y + 34, ow - 38, 16, "Mode: " + gradModes[tg.mode % 3], inside(mx, my, ox, y + 34, ow - 38, 16), openAnim);
+				renderWhitePill(g, ox + ow - 34, y + 34, 34, 16, "⇄A/B", inside(mx, my, ox + ow - 34, y + 34, 34, 16), openAnim);
 				drawSettingsStepper(g, ox, y + 54, ow, "Opacity", Math.round(tg.opacity * 100) + "%", mx, my, titleCol, subCol);
 				drawSettingsStepper(g, ox, y + 74, ow, "Speed", String.format(java.util.Locale.ROOT, "%.1fx", mCfg.gradientSpeed), mx, my, titleCol, subCol);
 				renderWhitePill(g, ox, y + 96, ow, 16, "Teks Gradasi: " + (mCfg.gradientTextEnabled ? "ON" : "OFF"), inside(mx, my, ox, y + 96, ow, 16), openAnim);
@@ -1995,7 +2018,7 @@ public final class MusicExpandedScreen extends Screen {
 			wheelStops[0] = tg.colorA;
 			wheelStops[1] = tg.colorB;
 			wheelStops[2] = tg.colorC;
-			int stopCount = tg.mode == 0 ? 1 : (tg.mode == 1 ? 2 : 3);
+			int stopCount = tg.mode == 0 ? 1 : 2;
 			int wheelSize = Math.max(56, Math.min(82, rightW - 34));
 			int wheelX = x + (rightW - wheelSize) / 2;
 			int wheelY = y + 20;
@@ -2066,13 +2089,25 @@ public final class MusicExpandedScreen extends Screen {
 					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.TAB);
 					return true;
 				}
-				if (inside(mx, my, ox, bodyY + 34, ow, 16)) {
+				if (inside(mx, my, ox, bodyY + 34, ow - 38, 16)) {
 					tg.enabled = true;
-					tg.mode = (tg.mode + 1) % 4;
+					tg.mode = (tg.mode + 1) % 3;
 					mCfg.useCustomGradient = true;
 					mCfg.customGradMode = tg.mode;
 					mCfg.save();
 					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+					return true;
+				}
+				if (inside(mx, my, ox + ow - 34, bodyY + 34, 34, 16)) {
+					int tmp = tg.colorA;
+					tg.colorA = tg.colorB;
+					tg.colorB = tmp;
+					tg.enabled = true;
+					mCfg.customColorA = tg.colorA;
+					mCfg.customColorB = tg.colorB;
+					mCfg.useCustomGradient = true;
+					mCfg.save();
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.TAB);
 					return true;
 				}
 				if (inside(mx, my, ox + ow - 58, bodyY + 54, 16, 15)) {
@@ -2259,7 +2294,7 @@ public final class MusicExpandedScreen extends Screen {
 			wheelStops[0] = tg.colorA;
 			wheelStops[1] = tg.colorB;
 			wheelStops[2] = tg.colorC;
-			int stopCount = tg.mode == 0 ? 1 : (tg.mode == 1 ? 2 : 3);
+			int stopCount = tg.mode == 0 ? 1 : 2;
 			int wheelSize = Math.max(56, Math.min(82, rightW - 34));
 			int wheelX = rightX + (rightW - wheelSize) / 2;
 			int wheelY = bodyY + 20;
