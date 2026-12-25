@@ -58,10 +58,61 @@ public final class MusicConfig {
 	public float gradientSpeed = 1.0f;
 	public boolean gradientTextEnabled = true;
 	public boolean useCustomGradient = false;
+	public int colorWheelTarget = 0; // 0=Card, 1=Border, 2=Judul, 3=Lirik, 4=Window, 5=Aksen
 	public int customGradMode = 1; // 0=Solid, 1=2-Stop, 2=3-Stop, 3=Animated Flow
 	public int customColorA = 0xFF38BDF8;
 	public int customColorB = 0xFFE879F9;
 	public int customColorC = 0xFF6366F1;
+	public float customOpacity = 0.85f;
+	public java.util.List<TargetGrad> colorTargets = new java.util.ArrayList<>();
+
+	public static final String[] COLOR_TARGET_NAMES = {
+			"Card Surface", "Card Border", "Teks Judul", "Teks Lirik", "Window Glass", "Aksen & Tombol"
+	};
+
+	public static class TargetGrad {
+		public int colorA = 0xFF38BDF8;
+		public int colorB = 0xFF6366F1;
+		public int colorC = 0xFFE879F9;
+		public int mode = 1; // 0=Solid, 1=2-Stop, 2=3-Stop, 3=Animated Flow
+		public float opacity = 0.85f;
+		public boolean enabled = false;
+
+		public TargetGrad() {}
+
+		public TargetGrad(int a, int b, int c, int mode, float opacity, boolean enabled) {
+			this.colorA = a;
+			this.colorB = b;
+			this.colorC = c;
+			this.mode = mode;
+			this.opacity = opacity;
+			this.enabled = enabled;
+		}
+	}
+
+	public TargetGrad targetGrad(int idx) {
+		ensureColorTargets();
+		int i = Math.max(0, Math.min(COLOR_TARGET_NAMES.length - 1, idx));
+		return colorTargets.get(i);
+	}
+
+	private void ensureColorTargets() {
+		if (colorTargets == null) colorTargets = new java.util.ArrayList<>();
+		if (colorTargets.size() < COLOR_TARGET_NAMES.length) {
+			int[][] defs = {
+					{ 0xFF1E293B, 0xFF0F172A, 0xFF334155 }, // Card Surface
+					{ 0xFF38BDF8, 0xFF818CF8, 0xFFE879F9 }, // Card Border
+					{ 0xFFF8FAFC, 0xFF38BDF8, 0xFFE879F9 }, // Teks Judul
+					{ 0xFF38BDF8, 0xFFA855F7, 0xFF22D3EE }, // Teks Lirik
+					{ 0xFF0D1017, 0xFF111827, 0xFF0F172A }, // Window Glass
+					{ 0xFF38BDF8, 0xFF0EA5E9, 0xFF6366F1 }  // Aksen & Tombol
+			};
+			while (colorTargets.size() < COLOR_TARGET_NAMES.length) {
+				int k = colorTargets.size();
+				colorTargets.add(new TargetGrad(defs[k][0], defs[k][1], defs[k][2], 1, k == 0 ? 0.45f : 0.90f, false));
+			}
+		}
+	}
 	public boolean autoHideDisconnectedChat = true;
 	public boolean autoDucking = true;
 	public boolean chatSongRequestEnabled = false;
@@ -379,6 +430,9 @@ public final class MusicConfig {
 		gradientSpeed = Math.max(0.1f, Math.min(3.0f, gradientSpeed));
 		if (gradientPreset == null || gradientPreset.isBlank()) gradientPreset = "Obsidian Glass";
 		customGradMode = Math.max(0, Math.min(3, customGradMode));
+		colorWheelTarget = Math.max(0, Math.min(COLOR_TARGET_NAMES.length - 1, colorWheelTarget));
+		customOpacity = Math.max(0.05f, Math.min(1.0f, customOpacity));
+		ensureColorTargets();
 		customColorA = 0xFF000000 | (customColorA & 0x00FFFFFF);
 		customColorB = 0xFF000000 | (customColorB & 0x00FFFFFF);
 		customColorC = 0xFF000000 | (customColorC & 0x00FFFFFF);

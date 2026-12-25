@@ -256,7 +256,9 @@ public final class LocalMusicProvider implements MusicProvider {
 				n++;
 			}
 			float rms = n > 0 ? (float) Math.sqrt(sum / n) : 0.0f;
-			waveScratch[b] = Math.min(1.0f, rms * 2.8f);
+			float level = Math.min(1.0f, rms * 4.5f);
+			float prev = waveScratch[b];
+			waveScratch[b] = level > prev ? (prev + (level - prev) * 0.65f) : (prev + (level - prev) * 0.22f);
 		}
 		MusicManager.get().updateWaveLevels(waveScratch);
 	}

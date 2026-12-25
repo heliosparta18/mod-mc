@@ -43,15 +43,29 @@ public final class ClarityGradientTheme {
 	public static GradientPreset activePreset() {
 		var cfg = com.daffacandi.claritystream.client.music.core.MusicConfig.get();
 		if (cfg.useCustomGradient) {
-			ColorMode mode = switch (cfg.customGradMode) {
-				case 0 -> ColorMode.SOLID;
-				case 2 -> ColorMode.LINEAR_3_STOP;
-				case 3 -> ColorMode.ANIMATED_FLOW;
-				default -> ColorMode.LINEAR_2_STOP;
-			};
-			return new GradientPreset("Custom Wheel", cfg.customColorA, cfg.customColorB, cfg.customColorC, mode);
+			return toPreset("Custom Wheel", cfg.customColorA, cfg.customColorB, cfg.customColorC, cfg.customGradMode);
 		}
 		return byName(cfg.gradientPreset);
+	}
+
+	public static GradientPreset forTarget(int targetIdx) {
+		var cfg = com.daffacandi.claritystream.client.music.core.MusicConfig.get();
+		var tg = cfg.targetGrad(targetIdx);
+		if (tg.enabled) {
+			return toPreset(com.daffacandi.claritystream.client.music.core.MusicConfig.COLOR_TARGET_NAMES[targetIdx],
+					tg.colorA, tg.colorB, tg.colorC, tg.mode);
+		}
+		return activePreset();
+	}
+
+	private static GradientPreset toPreset(String name, int a, int b, int c, int modeIdx) {
+		ColorMode mode = switch (modeIdx) {
+			case 0 -> ColorMode.SOLID;
+			case 2 -> ColorMode.LINEAR_3_STOP;
+			case 3 -> ColorMode.ANIMATED_FLOW;
+			default -> ColorMode.LINEAR_2_STOP;
+		};
+		return new GradientPreset(name, a, b, c, mode);
 	}
 
 	public static int lerpArgb(int c1, int c2, float t) {

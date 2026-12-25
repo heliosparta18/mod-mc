@@ -185,7 +185,12 @@ public final class OnlineMusicProvider implements MusicProvider {
 	private void applyCandidates(List<MusicSourceProvider.TrackCandidate> list, Consumer<List<SearchResult>> onResults) {
 		List<SearchResult> parsed = new ArrayList<>(list.size());
 		List<TrackState.TrackSummary> summaries = new ArrayList<>(list.size());
+		java.util.Set<String> seenKeys = new java.util.HashSet<>();
 		for (MusicSourceProvider.TrackCandidate c : list) {
+			String key = dedupKey(c.title(), c.artist());
+			if (!key.isEmpty() && !seenKeys.add(key)) {
+				continue;
+			}
 			String uid = c.badgeCode() + "_" + c.id();
 			candidateMap.put(uid, c);
 			if (c.artworkUrl() != null && !c.artworkUrl().isBlank()) {
@@ -199,6 +204,18 @@ public final class OnlineMusicProvider implements MusicProvider {
 		this.summaryCache = List.copyOf(summaries);
 		this.results = List.copyOf(parsed);
 		onResults.accept(this.results);
+	}
+
+	private static String dedupKey(String title, String artist) {
+		String t = (title == null ? "" : title)
+				.toLowerCase(java.util.Locale.ROOT)
+				.replaceAll("\\([^)]*\\)|\\[[^]]*]", "")
+				.replaceAll("[^a-z0-9]", "");
+		String a = (artist == null ? "" : artist)
+				.toLowerCase(java.util.Locale.ROOT)
+				.replaceAll("[^a-z0-9]", "");
+		if (t.isEmpty()) return "";
+		return t + "|" + (a.length() > 14 ? a.substring(0, 14) : a);
 	}
 
 	public void playIndex(int index) {
@@ -419,7 +436,9 @@ public final class OnlineMusicProvider implements MusicProvider {
 				n++;
 			}
 			float rms = n > 0 ? (float) Math.sqrt(sum / n) : 0.0f;
-			waveScratch[b] = Math.min(1.0f, rms * 2.8f);
+			float level = Math.min(1.0f, rms * 4.5f);
+			float prev = waveScratch[b];
+			waveScratch[b] = level > prev ? (prev + (level - prev) * 0.65f) : (prev + (level - prev) * 0.22f);
 		}
 		MusicManager.get().updateWaveLevels(waveScratch);
 	}
