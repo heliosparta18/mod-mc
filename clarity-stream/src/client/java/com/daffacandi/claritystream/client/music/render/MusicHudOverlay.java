@@ -202,8 +202,17 @@ public final class MusicHudOverlay {
 			}
 		}
 
-		// Match Liquid Glass art style with user-configured pill opacity
-		renderer.renderPanel(g, px, py, pillW, pillH, animatedAlpha * musicCfg.lyricBgOpacity, pillH * 0.5f, glassCfg);
+		// Ultra-clean Dynamic Island pill (#BF0B0E14 + 1px #1FFFFFFF hairline)
+		GlassRenderer.renderGlassPanelWithColor(g, px - 1, py - 1, pillW + 2, pillH + 2, (pillH + 2) * 0.5f,
+				ClarityTheme.withAlpha(ClarityTheme.HUD_PILL_BORDER, animatedAlpha), 0.0f);
+		GlassRenderer.renderGlassPanelWithColor(g, px, py, pillW, pillH, pillH * 0.5f,
+				ClarityTheme.withAlpha(ClarityTheme.HUD_PILL_BG, animatedAlpha * musicCfg.lyricBgOpacity), 0.25f * animatedAlpha);
+		// Micro progress bar (1.5px) at the bottom inner edge in accent color
+		int progW = Math.max(0, Math.round((pillW - 24) * Math.max(0.0f, Math.min(1.0f, track.progress()))));
+		if (progW > 0) {
+			g.fill(px + 12, py + pillH - 2, px + 12 + progW, py + pillH - 1,
+					ClarityTheme.withAlpha(0xFF000000 | accentRgb, animatedAlpha));
+		}
 
 		// Left: circular song PP
 		renderer.renderAlbumArt(g, track.albumArtTexture(), px + 4, py + 3, artSize, artSize * 0.5f, animatedAlpha);

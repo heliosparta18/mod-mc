@@ -33,21 +33,21 @@ import java.util.List;
  *   and Prev / Circular Play-Pause / Next controls.
  */
 public final class MusicExpandedScreen extends Screen {
-	private static final int MAX_PANEL_W = 420;
-	private static final int PANEL_H = 248;
+	private static final int MAX_PANEL_W = 490;
+	private static final int PANEL_H = 262;
 	private static final int ROW_H = 24;
 	private static final int MAX_ROWS = 4;
 
 	private int panelW() {
-		return Math.max(290, Math.min(MAX_PANEL_W, this.width - 28));
+		return Math.max(320, Math.min(MAX_PANEL_W, this.width - 24));
 	}
 
 	private int leftW(int pw) {
-		return Math.round((pw - 34) * 0.56f);
+		return Math.round((pw - ClarityTheme.RAIL_W - 30) * 0.59f);
 	}
 
 	private int rightW(int pw) {
-		return (pw - 34) - leftW(pw);
+		return (pw - ClarityTheme.RAIL_W - 30) - leftW(pw);
 	}
 
 	private int panelW = MAX_PANEL_W;
@@ -69,9 +69,8 @@ public final class MusicExpandedScreen extends Screen {
 	private String settingsToast = "";
 	private long settingsToastUntilMs = 0L;
 	private final UIAnimationEngine anim = new UIAnimationEngine();
-	private final UIAnimationEngine.SpringFloat springTabX = new UIAnimationEngine.SpringFloat(0f, 320f, 24f);
-	private final UIAnimationEngine.SpringFloat springTabW = new UIAnimationEngine.SpringFloat(38f, 320f, 24f);
-	private boolean tabSpringInit = false;
+	private final UIAnimationEngine.SpringFloat springRailY = new UIAnimationEngine.SpringFloat(0f, 340f, 25f);
+	private boolean railSpringInit = false;
 
 	private static final int[] LETTER_COLORS = {
 			0x00000000, 0xFFFFFFFF, 0xFFEF4444, 0xFFF97316, 0xFFFACC15, 0xFF4ADE80, 0xFF2DD4BF, 0xFF60A5FA,
@@ -107,15 +106,16 @@ public final class MusicExpandedScreen extends Screen {
 		rightW = rightW(panelW);
 		int px = (width - panelW) / 2;
 		int py = panelTop();
-		int searchBoxW = activeTab == TabMode.ONLINE ? Math.max(60, leftW - 82) : Math.max(60, leftW - 44);
-		searchBox = new EditBox(font, px + 16, py + 58, searchBoxW, 12, Component.literal("Search"));
+		int initLeftX = px + ClarityTheme.RAIL_W + 10;
+		int searchBoxW = activeTab == TabMode.ONLINE ? Math.max(60, leftW - 78) : Math.max(60, leftW - 44);
+		searchBox = new EditBox(font, initLeftX + 4, py + 28, searchBoxW, 12, Component.literal("Search"));
 		searchBox.setBordered(false);
 		searchBox.setMaxLength(100);
 		searchBox.setHint(Component.literal("Cari lagu..."));
 		searchBox.setVisible(activeTab == TabMode.ONLINE || (activeTab == TabMode.LOCAL && searchVisible));
 		addRenderableWidget(searchBox);
 
-		int leftX = px + 12;
+		int leftX = px + ClarityTheme.RAIL_W + 10;
 		int waveCardY = py + PANEL_H - 64;
 		int pillY = waveCardY + 31;
 		int pillW = (leftW - 20) / 3;
@@ -179,17 +179,29 @@ public final class MusicExpandedScreen extends Screen {
 		panelW = panelW(); leftW = leftW(panelW); rightW = rightW(panelW);
 		int px = (width - panelW) / 2;
 		int py = panelTop();
+		int railW = ClarityTheme.RAIL_W;
+		int leftX = px + railW + 10;
+		int bodyY = py + 24;
 		if (searchBox != null) {
-			searchBox.setX(px + 16);
-			searchBox.setY(py + 58);
-			searchBox.setWidth(Math.max(40, leftW - 44));
+			searchBox.setX(leftX + 4);
+			searchBox.setY(bodyY + 4);
+			searchBox.setWidth(Math.max(40, leftW - 78));
 		}
 		if (chatBox != null) {
-			chatBox.setX(px + 18);
-			chatBox.setY(py + 95);
+			chatBox.setX(leftX + 6);
+			chatBox.setY(bodyY + 42);
 			chatBox.setWidth(Math.max(60, leftW - 12));
 		}
-		renderer.renderPanel(g, px, py, panelW, PANEL_H, openAnim, 16.0f, glassCfg);
+
+		// Obsidian Liquid Glass Window + Hairline Border (#1AFFFFFF)
+		GlassRenderer.renderGlassPanelWithColor(g, px - 1, py - 1, panelW + 2, PANEL_H + 2,
+				ClarityTheme.WINDOW_RADIUS + 1.0f, ClarityTheme.withAlpha(ClarityTheme.HAIRLINE, openAnim), 0.0f);
+		GlassRenderer.renderGlassPanelWithColor(g, px, py, panelW, PANEL_H,
+				ClarityTheme.WINDOW_RADIUS, ClarityTheme.withAlpha(ClarityTheme.WINDOW_BG, openAnim), 0.40f * openAnim);
+		// Left Icon Rail (#80080A0F) + 1px hairline separator
+		GlassRenderer.renderGlassPanelWithColor(g, px, py, railW, PANEL_H,
+				ClarityTheme.WINDOW_RADIUS, ClarityTheme.withAlpha(ClarityTheme.RAIL_BG, openAnim), 0.0f);
+		g.fill(px + railW, py + 8, px + railW + 1, py + PANEL_H - 8, ClarityTheme.withAlpha(ClarityTheme.HAIRLINE_SOFT, openAnim));
 
 		TrackState state = manager.currentState();
 		float[] rawWaves = manager.waveLevels();
@@ -199,66 +211,73 @@ public final class MusicExpandedScreen extends Screen {
 			smoothedWaves[i] = GlassAnimator.step(smoothedWaves[i], target, 18.0f);
 		}
 
-		int titleColor = renderer.palette().primaryTextArgb;
-		int subColor = renderer.palette().secondaryTextArgb;
+		int titleColor = ClarityTheme.TEXT_PRIMARY;
+		int subColor = ClarityTheme.TEXT_SECONDARY;
 
-		// 1. Top Header Bar
-		renderer.renderAlbumArt(g, state.albumArtTexture(), px + 12, py + 9, 18, 4.0f, openAnim);
-		String headerText = state.title() + " · " + state.artist();
-		g.drawString(font, trimText(headerText, panelW - 100), px + 36, py + 10, titleColor, false);
+		// 1. Minimal Top Window Header (current section title + Close [×] with red hover)
+		String sectionLabel = switch (activeTab) {
+			case ONLINE -> "Online Music";
+			case LOCAL -> "Local Library";
+			case PLAYLIST -> "Playlist & Queue";
+			case AUDIO_EQ -> "Equalizer & DSP";
+			case STYLE -> "Lyrics & Style";
+			case LIVE_CHAT -> "Live Chat";
+			case SOCIABUZZ -> "SociaBuzz";
+			case SETTINGS -> "Settings";
+		};
+		g.drawString(font, sectionLabel, leftX + 2, py + 9, titleColor, false);
 		boolean isBuff = (manager.provider() instanceof HybridMusicProvider hBuf) && hBuf.isBuffering();
-		String srcTag = state.trackId().startsWith("yt:") ? "ONLINE" : (state.trackId().startsWith("smtc:") ? "SMTC" : "LOKAL");
-		String statusLine = isBuff ? "⏳ BUFFERING · " + srcTag : (state.playing() ? "♪ PLAYING · " + srcTag : "⏸ PAUSED · " + srcTag);
-		g.drawString(font, statusLine, px + 36, py + 20, isBuff ? 0xFFFACC15 : (state.playing() ? 0xFF4ADE80 : subColor), false);
+		int statusDotCol = isBuff ? ClarityTheme.WARNING : (state.playing() ? ClarityTheme.SUCCESS : ClarityTheme.TEXT_MUTED);
+		g.fill(leftX + font.width(sectionLabel) + 8, py + 11, leftX + font.width(sectionLabel) + 12, py + 15,
+				ClarityTheme.withAlpha(statusDotCol, openAnim));
 
-		int closeBtnX = px + panelW - 24;
-		int gearBtnX = closeBtnX - 20;
-		boolean gearSel = activeTab == TabMode.SETTINGS;
-		boolean gearHov = inside(mouseX, mouseY, gearBtnX, py + 10, 16, 16);
-		GlassRenderer.renderGlassPanelWithColor(g, gearBtnX, py + 10, 16, 16, 8.0f,
-				gearSel ? 0xFFFFFFFF : (gearHov ? 0x55FFFFFF : 0x2EFFFFFF), 0.35f * openAnim);
-		g.drawString(font, "⚙", gearBtnX + 4, py + 14, gearSel ? 0xFF141820 : titleColor, false);
-		GlassRenderer.renderGlassButton(g, font, closeBtnX, py + 10, 16, 16, Component.literal("x"),
-				inside(mouseX, mouseY, closeBtnX, py + 10, 16, 16), true, glassCfg, openAnim);
-		// Subtle horizontal hairline divider under tabs
-		g.fill(px + 12, py + 50, px + panelW - 12, py + 51, withAlpha(0x28FFFFFF, openAnim));
+		int closeBtnX = px + panelW - 22;
+		boolean closeHov = inside(mouseX, mouseY, closeBtnX, py + 6, 16, 14);
+		GlassRenderer.renderGlassPanelWithColor(g, closeBtnX, py + 6, 16, 14, 5.0f,
+				ClarityTheme.withAlpha(closeHov ? ClarityTheme.DANGER : ClarityTheme.CARD_SURFACE, openAnim), 0.0f);
+		g.drawString(font, "×", closeBtnX + 5, py + 9, closeHov ? 0xFFFFFFFF : subColor, false);
 
-		// 2. Tabs Row (Online / Lokal / Playlist / EQ / Style / Chat / SociaBuzz) with sliding spring pill
-		int tabY = py + 32;
-		int[] tX = { px + 12, px + 52, px + 88, px + 134, px + 158, px + 192, px + 224 };
-		int[] tW = { 38, 34, 44, 22, 32, 30, 52 };
-		String[] tLabels = { "Online", "Lokal", "Playlist", "EQ", "Style", "Chat", "SociaBuzz" };
-		TabMode[] tModes = { TabMode.ONLINE, TabMode.LOCAL, TabMode.PLAYLIST, TabMode.AUDIO_EQ, TabMode.STYLE, TabMode.LIVE_CHAT, TabMode.SOCIABUZZ };
-		int selTabIdx = -1;
-		for (int ti = 0; ti < tModes.length; ti++) {
-			if (activeTab == tModes[ti]) selTabIdx = ti;
+		// 2. Left Icon Rail with sliding vertical cyan accent pill (#38BDF8)
+		TabMode[] railModes = { TabMode.ONLINE, TabMode.LOCAL, TabMode.PLAYLIST, TabMode.AUDIO_EQ, TabMode.STYLE, TabMode.LIVE_CHAT, TabMode.SOCIABUZZ, TabMode.SETTINGS };
+		String[] railIcons = { "♪", "⌂", "♥", "≡", "✦", "✉", "★", "⚙" };
+		String[] railNames = { "Online Music", "Local Library", "Playlist & Favorit", "Equalizer", "Lyrics & Style", "Live Chat", "SociaBuzz", "Settings" };
+		int[] railY = new int[railModes.length];
+		for (int ri = 0; ri < 7; ri++) {
+			railY[ri] = py + 16 + ri * 26;
 		}
-		if (selTabIdx >= 0) {
-			if (!tabSpringInit) {
-				springTabX.snap(tX[selTabIdx]);
-				springTabW.snap(tW[selTabIdx]);
-				tabSpringInit = true;
-			}
-			float sx = springTabX.step(tX[selTabIdx], anim.dt());
-			float sw = springTabW.step(tW[selTabIdx], anim.dt());
-			GlassRenderer.renderGlassPanelWithColor(g, Math.round(sx), tabY, Math.round(sw), 16, 8.0f,
-					withAlpha(0xF5FFFFFF, openAnim), 0.35f * openAnim);
+		railY[7] = py + PANEL_H - 30; // Settings pinned to bottom
+
+		int activeRailIdx = 0;
+		for (int ri = 0; ri < railModes.length; ri++) {
+			if (activeTab == railModes[ri]) activeRailIdx = ri;
 		}
-		for (int ti = 0; ti < tModes.length; ti++) {
-			boolean sel = activeTab == tModes[ti];
-			boolean hov = inside(mouseX, mouseY, tX[ti], tabY, tW[ti], 16);
+		if (!railSpringInit) {
+			springRailY.snap(railY[activeRailIdx]);
+			railSpringInit = true;
+		}
+		float rySpring = springRailY.step(railY[activeRailIdx], anim.dt());
+		// Sliding 3x18 vertical accent pill on left edge
+		g.fill(px + 2, Math.round(rySpring) + 2, px + 5, Math.round(rySpring) + 20, ClarityTheme.withAlpha(ClarityTheme.ACCENT, openAnim));
+		GlassRenderer.renderGlassPanelWithColor(g, px + 8, Math.round(rySpring), 26, 22, 8.0f,
+				ClarityTheme.withAlpha(ClarityTheme.ACCENT_SOFT, openAnim), 0.1f * openAnim);
+
+		String hoveredRailTip = null;
+		int hoveredRailY = 0;
+		for (int ri = 0; ri < railModes.length; ri++) {
+			boolean sel = activeTab == railModes[ri];
+			boolean hov = inside(mouseX, mouseY, px + 6, railY[ri], 30, 22);
 			if (!sel && hov) {
-				GlassRenderer.renderGlassPanelWithColor(g, tX[ti], tabY, tW[ti], 16, 8.0f,
-						withAlpha(0x36FFFFFF, openAnim), 0.15f * openAnim);
+				GlassRenderer.renderGlassPanelWithColor(g, px + 8, railY[ri], 26, 22, 8.0f,
+						ClarityTheme.withAlpha(ClarityTheme.CARD_HOVER, openAnim), 0.0f);
 			}
-			int tw = font.width(tLabels[ti]);
-			g.drawString(font, tLabels[ti], tX[ti] + (tW[ti] - tw) / 2, tabY + 4,
-					sel ? 0xFF141820 : (hov ? 0xFFFFFFFF : titleColor), false);
+			int iw = font.width(railIcons[ri]);
+			g.drawString(font, railIcons[ri], px + 8 + (26 - iw) / 2, railY[ri] + 7,
+					sel ? ClarityTheme.ACCENT : (hov ? ClarityTheme.TEXT_PRIMARY : ClarityTheme.TEXT_SECONDARY), false);
+			if (hov) {
+				hoveredRailTip = railNames[ri];
+				hoveredRailY = railY[ri] + 4;
+			}
 		}
-
-		// 3. Left Column: Queue / Recommendations / EQ / Style / Live Chat / SociaBuzz
-		int leftX = px + 12;
-		int bodyY = py + 54;
 
 		if (activeTab == TabMode.AUDIO_EQ) {
 			super.render(g, mouseX, mouseY, partialTick);
@@ -486,7 +505,7 @@ public final class MusicExpandedScreen extends Screen {
 
 		// 4. Right Column: Audio Effects (if Audio EQ tab) OR Large Cover Art + Transport
 		int rightX = px + panelW - rightW - 12;
-		int rightH = PANEL_H - 66;
+		int rightH = PANEL_H - 36;
 		GlassRenderer.renderGlassPanelWithColor(g, rightX, bodyY, rightW, rightH, 12.0f, withAlpha(0x20FFFFFF, openAnim), 0.35f * openAnim);
 
 		if (activeTab == TabMode.AUDIO_EQ) {
@@ -556,6 +575,13 @@ public final class MusicExpandedScreen extends Screen {
 		g.drawString(font, "|<", prevX, ctrlY + 6, inside(mouseX, mouseY, prevX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor, false);
 		g.drawString(font, ">|", nextX, ctrlY + 6, inside(mouseX, mouseY, nextX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor, false);
 
+		// Render floating glass tooltip for hovered Left Icon Rail item
+		if (hoveredRailTip != null) {
+			int tw = font.width(hoveredRailTip) + 10;
+			int tx = px + railW + 4;
+			g.fill(tx, hoveredRailY, tx + tw, hoveredRailY + 14, 0xEE0D121D);
+			g.drawString(font, hoveredRailTip, tx + 5, hoveredRailY + 3, ClarityTheme.TEXT_PRIMARY, false);
+		}
 		// Render floating source dropdown last (highest z-order, solid dark-glass background)
 		if (activeTab == TabMode.ONLINE && isSourceDropdownOpen) {
 			renderSourceDropdownPopup(g, leftX, bodyY, mouseX, mouseY, titleColor, subColor);
@@ -947,11 +973,10 @@ public final class MusicExpandedScreen extends Screen {
 		panelW = panelW(); leftW = leftW(panelW); rightW = rightW(panelW);
 		int px = (width - panelW) / 2;
 		int py = panelTop();
-		int leftX = px + 12;
-		int bodyY = py + 54;
+		int leftX = px + ClarityTheme.RAIL_W + 10;
+		int bodyY = py + 24;
 		if (event.button() == 0 && inside(mx, my, px, py, panelW, PANEL_H)) {
-			anim.spawnRipple(mx, my, 24.0f, 0xFFFFFF);
-			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+			anim.spawnRipple(mx, my, 24.0f, 0x38BDF8);
 		}
 
 		// 0. Dropdown popup intercepts ALL clicks first (anti-click-through)
@@ -1022,7 +1047,7 @@ public final class MusicExpandedScreen extends Screen {
 		if (event.button() != 0) {
 			return false;
 		}
-		if (searchVisible && searchBox != null && activeTab == TabMode.LOCAL && inside(mx, my, px + 12, py + 54, leftW - 22, 16)) {
+		if (searchVisible && searchBox != null && activeTab == TabMode.LOCAL && inside(mx, my, leftX, bodyY, leftW - 22, 16)) {
 			this.setFocused(searchBox);
 			searchBox.setFocused(true);
 			searchBox.mouseClicked(event, doubleClick);
@@ -1032,72 +1057,28 @@ public final class MusicExpandedScreen extends Screen {
 		MusicManager manager = MusicManager.get();
 		MusicProvider provider = manager.provider();
 
-		// Header buttons (Settings gear & Close)
-		int closeBtnXClick = px + panelW - 24;
-		int gearBtnXClick = closeBtnXClick - 20;
-		if (inside(mx, my, gearBtnXClick, py + 10, 16, 16)) {
-			activeTab = activeTab == TabMode.SETTINGS ? TabMode.ONLINE : TabMode.SETTINGS;
-			searchVisible = false;
-			if (searchBox != null) searchBox.setVisible(activeTab == TabMode.ONLINE);
-			if (chatBox != null) chatBox.setVisible(false);
-			return true;
-		}
-		if (inside(mx, my, closeBtnXClick, py + 10, 16, 16)) {
+		// Header close button (top-right corner of window)
+		int closeBtnXClick = px + panelW - 22;
+		if (inside(mx, my, closeBtnXClick, py + 6, 16, 14)) {
+			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.POPUP_CLOSE);
 			onClose();
 			return true;
 		}
 
-		// Tabs
-		int tabY = py + 32;
-		if (inside(mx, my, px + 12, tabY, 38, 16)) {
-			activeTab = TabMode.ONLINE;
-			if (chatBox != null) chatBox.setVisible(false);
-			playlistScroll = 0;
-			return true;
-		}
-		if (inside(mx, my, px + 52, tabY, 34, 16)) {
-			activeTab = TabMode.LOCAL;
-			searchVisible = false;
-			if (searchBox != null) searchBox.setVisible(false);
-			if (chatBox != null) chatBox.setVisible(false);
-			playlistScroll = 0;
-			return true;
-		}
-		if (inside(mx, my, px + 88, tabY, 44, 16)) {
-			activeTab = TabMode.PLAYLIST;
-			searchVisible = false;
-			if (searchBox != null) searchBox.setVisible(false);
-			if (chatBox != null) chatBox.setVisible(false);
-			playlistScroll = 0;
-			return true;
-		}
-		if (inside(mx, my, px + 134, tabY, 22, 16)) {
-			activeTab = TabMode.AUDIO_EQ;
-			searchVisible = false;
-			if (searchBox != null) searchBox.setVisible(false);
-			if (chatBox != null) chatBox.setVisible(false);
-			return true;
-		}
-		if (inside(mx, my, px + 158, tabY, 32, 16)) {
-			activeTab = TabMode.STYLE;
-			searchVisible = false;
-			if (searchBox != null) searchBox.setVisible(false);
-			if (chatBox != null) chatBox.setVisible(false);
-			return true;
-		}
-		if (inside(mx, my, px + 192, tabY, 30, 16)) {
-			activeTab = TabMode.LIVE_CHAT;
-			searchVisible = false;
-			if (searchBox != null) searchBox.setVisible(false);
-			if (chatBox != null) chatBox.setVisible(true);
-			return true;
-		}
-		if (inside(mx, my, px + 224, tabY, 52, 16)) {
-			activeTab = TabMode.SOCIABUZZ;
-			searchVisible = false;
-			if (searchBox != null) searchBox.setVisible(false);
-			if (chatBox != null) chatBox.setVisible(false);
-			return true;
+		// Left Icon Rail clicks
+		TabMode[] railModesClick = { TabMode.ONLINE, TabMode.LOCAL, TabMode.PLAYLIST, TabMode.AUDIO_EQ, TabMode.STYLE, TabMode.LIVE_CHAT, TabMode.SOCIABUZZ, TabMode.SETTINGS };
+		for (int ri = 0; ri < railModesClick.length; ri++) {
+			int ry = ri < 7 ? (py + 16 + ri * 26) : (py + PANEL_H - 30);
+			if (inside(mx, my, px + 6, ry, 30, 22)) {
+				activeTab = railModesClick[ri];
+				isSourceDropdownOpen = false;
+				playlistScroll = 0;
+				searchVisible = activeTab == TabMode.ONLINE;
+				if (searchBox != null) searchBox.setVisible(activeTab == TabMode.ONLINE);
+				if (chatBox != null) chatBox.setVisible(activeTab == TabMode.LIVE_CHAT);
+				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.TAB);
+				return true;
+			}
 		}
 
 		if (activeTab == TabMode.SOCIABUZZ) {
@@ -1286,7 +1267,7 @@ public final class MusicExpandedScreen extends Screen {
 				}
 			}
 			int rightX = px + panelW - rightW - 12;
-			int rightH = PANEL_H - 66;
+			int rightH = PANEL_H - 36;
 			int ix = rightX + 10;
 			int innerW = rightW - 20;
 			if (inside(mx, my, ix, bodyY + 36, innerW, 11)) {
@@ -1490,7 +1471,7 @@ public final class MusicExpandedScreen extends Screen {
 
 		// Right column Seek & Transport
 		int rightX = px + panelW - rightW - 12;
-		int rightH = PANEL_H - 66;
+		int rightH = PANEL_H - 36;
 		int seekX = rightX + 10;
 		int seekY = bodyY + 119;
 		int seekW = rightW - 20;
@@ -1544,7 +1525,7 @@ public final class MusicExpandedScreen extends Screen {
 		int px = (width - panelW) / 2;
 		if (draggingEqIndex >= 0) {
 			if (draggingEqIndex < 5) {
-				applyEqDrag(draggingEqIndex, event.x(), px + 14, leftW - 4);
+				applyEqDrag(draggingEqIndex, event.x(), px + ClarityTheme.RAIL_W + 12, leftW - 4);
 			} else {
 				int rightX = px + panelW - rightW - 12;
 				applyEqDrag(draggingEqIndex, event.x(), rightX + 12, rightW - 24);
@@ -1825,7 +1806,7 @@ public final class MusicExpandedScreen extends Screen {
 
 		// Right panel clicks
 		int rightX = px + panelW - rightW - 12;
-		int rightH = PANEL_H - 66;
+		int rightH = PANEL_H - 36;
 		int ix = rightX + 10;
 		int iw = rightW - 20;
 		if (inside(mx, my, ix, bodyY + 22, iw, 16)) {
