@@ -52,6 +52,11 @@ public final class MusicConfig {
 	public boolean uiBubbleSfx = true;
 	public boolean uiHoverSfx = false;
 	public float uiSfxVolume = 0.65f;
+	public float bubbleSpeed = 1.35f;
+	public int bubblePitchShift = 0;
+	public String gradientPreset = "Obsidian Glass";
+	public float gradientSpeed = 1.0f;
+	public boolean gradientTextEnabled = true;
 	public boolean autoHideDisconnectedChat = true;
 	public boolean autoDucking = true;
 	public boolean chatSongRequestEnabled = false;
@@ -335,6 +340,10 @@ public final class MusicConfig {
 			resolverApiKey = "";
 		}
 		uiSfxVolume = Math.max(0.0f, Math.min(1.0f, uiSfxVolume));
+		bubbleSpeed = Math.max(0.75f, Math.min(2.0f, bubbleSpeed));
+		bubblePitchShift = Math.max(-6, Math.min(6, bubblePitchShift));
+		gradientSpeed = Math.max(0.1f, Math.min(3.0f, gradientSpeed));
+		if (gradientPreset == null || gradientPreset.isBlank()) gradientPreset = "Obsidian Glass";
 		if (repeatMode == null) repeatMode = RepeatMode.OFF;
 		if (eqPreset == null || eqPreset.isBlank()) eqPreset = "Flat";
 		if (searchHistory == null) searchHistory = new java.util.ArrayList<>();

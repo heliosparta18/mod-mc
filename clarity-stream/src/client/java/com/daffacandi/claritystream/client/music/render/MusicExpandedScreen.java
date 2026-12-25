@@ -68,6 +68,13 @@ public final class MusicExpandedScreen extends Screen {
 	private long queuedFeedbackUntilMs = 0L;
 	private String settingsToast = "";
 	private long settingsToastUntilMs = 0L;
+	private int settingsCat = 0;
+	private int settingsCatScroll = 0;
+	private static final String[] SETTINGS_CATEGORIES = {
+			"Tema & Gradasi", "Kaca & Font", "Animasi", "Bubble SFX",
+			"Online", "Lokal", "Playlist", "EQ & DSP",
+			"HUD & Lirik", "Live Chat", "SociaBuzz", "Sistem"
+	};
 	private final UIAnimationEngine anim = new UIAnimationEngine();
 	private final UIAnimationEngine.SpringFloat springRailY = new UIAnimationEngine.SpringFloat(0f, 340f, 25f);
 	private boolean railSpringInit = false;
@@ -227,7 +234,13 @@ public final class MusicExpandedScreen extends Screen {
 			case SOCIABUZZ -> "SociaBuzz";
 			case SETTINGS -> "Settings";
 		};
-		g.drawString(font, sectionLabel, leftX + 2, py + 9, titleColor, false);
+		ClarityGradientTheme.GradientPreset activeGrad = ClarityGradientTheme.byName(MusicConfig.get().gradientPreset);
+		if (MusicConfig.get().gradientTextEnabled) {
+			GradientRenderer.drawGradientText(g, font, sectionLabel, leftX + 2, py + 9, activeGrad,
+					MusicConfig.get().gradientSpeed, openAnim, false);
+		} else {
+			g.drawString(font, sectionLabel, leftX + 2, py + 9, titleColor, false);
+		}
 		boolean isBuff = (manager.provider() instanceof HybridMusicProvider hBuf) && hBuf.isBuffering();
 		int statusDotCol = isBuff ? ClarityTheme.WARNING : (state.playing() ? ClarityTheme.SUCCESS : ClarityTheme.TEXT_MUTED);
 		g.fill(leftX + font.width(sectionLabel) + 8, py + 11, leftX + font.width(sectionLabel) + 12, py + 15,
@@ -525,24 +538,15 @@ public final class MusicExpandedScreen extends Screen {
 
 		if (activeTab == TabMode.AUDIO_EQ) {
 			renderEqRightPanel(g, renderer, rightX, bodyY, rightH, mouseX, mouseY, titleColor, subColor);
-			return;
-		}
-		if (activeTab == TabMode.STYLE) {
+		} else if (activeTab == TabMode.STYLE) {
 			renderStyleRightPanel(g, rightX, bodyY, mouseX, mouseY, titleColor, subColor);
-			return;
-		}
-		if (activeTab == TabMode.LIVE_CHAT) {
+		} else if (activeTab == TabMode.LIVE_CHAT) {
 			renderLiveChatRightPanel(g, rightX, bodyY, titleColor, subColor);
-			return;
-		}
-		if (activeTab == TabMode.SOCIABUZZ) {
+		} else if (activeTab == TabMode.SOCIABUZZ) {
 			renderSociaBuzzRightPanel(g, rightX, bodyY, titleColor, subColor);
-			return;
-		}
-		if (activeTab == TabMode.SETTINGS) {
+		} else if (activeTab == TabMode.SETTINGS) {
 			renderSettingsRightPanel(g, rightX, bodyY, rightH, mouseX, mouseY, titleColor, subColor);
-			return;
-		}
+		} else {
 
 		int coverSize = Math.max(56, Math.min(110, Math.min(rightW - 16, rightH - 64)));
 		int coverX = rightX + (rightW - coverSize) / 2;
@@ -589,6 +593,7 @@ public final class MusicExpandedScreen extends Screen {
 		int nextX = playX + playSize + 8;
 		g.drawString(font, "|<", prevX, ctrlY + 6, inside(mouseX, mouseY, prevX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor, false);
 		g.drawString(font, ">|", nextX, ctrlY + 6, inside(mouseX, mouseY, nextX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor, false);
+		}
 
 		// Render floating source dropdown (solid dark-glass background)
 		if (activeTab == TabMode.ONLINE && isSourceDropdownOpen) {
@@ -1586,6 +1591,12 @@ public final class MusicExpandedScreen extends Screen {
 		if (activeTab == TabMode.AUDIO_EQ) {
 			return false;
 		}
+		if (activeTab == TabMode.SETTINGS) {
+			int maxCatScroll = Math.max(0, SETTINGS_CATEGORIES.length - 8);
+			if (scrollY < 0) settingsCatScroll = Math.min(maxCatScroll, settingsCatScroll + 1);
+			else if (scrollY > 0) settingsCatScroll = Math.max(0, settingsCatScroll - 1);
+			return true;
+		}
 		int localTotal = (MusicManager.get().provider() instanceof HybridMusicProvider hybrid)
 				? hybrid.localPlaylist().size()
 				: MusicManager.get().currentState().playlist().size();
@@ -1672,241 +1683,391 @@ public final class MusicExpandedScreen extends Screen {
 	}
 
 	private void renderSettingsLeftPanel(GuiGraphics g, int x, int y, int mx, int my, int titleCol, int subCol) {
-		MusicConfig cfg = MusicConfig.get();
-		g.drawString(font, "PENGATURAN UMUM & HUD", x + 2, y + 1, subCol, false);
+		MusicConfig mCfg = MusicConfig.get();
+		GlassConfig gCfg = GlassConfig.get();
 
-		int half = (leftW - 4) / 2;
-		// Row 1: HUD Music ON/OFF | Style
-		renderWhitePill(g, x, y + 15, half, 16, "HUD: " + (cfg.enabled ? "ON" : "OFF"),
-				inside(mx, my, x, y + 15, half, 16), openAnim);
-		String styleStr = cfg.hudStyle == MusicConfig.HudStyle.MINIMAL_CARD ? "Minimal" : "Vinyl";
-		renderWhitePill(g, x + half + 4, y + 15, half, 16, "Gaya: " + styleStr,
-				inside(mx, my, x + half + 4, y + 15, half, 16), openAnim);
+		// Sub-nav (left 76px) for 12 categories
+		int navW = 74;
+		int navRowH = 16;
+		int visibleCats = 8;
+		g.enableScissor(x, y, x + navW, y + visibleCats * navRowH);
+		for (int i = 0; i < visibleCats; i++) {
+			int ci = settingsCatScroll + i;
+			if (ci >= SETTINGS_CATEGORIES.length) break;
+			int ry = y + i * navRowH;
+			boolean sel = ci == settingsCat;
+			boolean hov = inside(mx, my, x, ry, navW - 2, navRowH - 1);
+			if (sel) {
+				GlassRenderer.renderGlassPanelWithColor(g, x, ry, navW - 2, navRowH - 2, 5.0f,
+						ClarityTheme.withAlpha(ClarityTheme.ACCENT_SOFT, openAnim), 0.1f * openAnim);
+				g.fill(x + 1, ry + 3, x + 3, ry + navRowH - 5, ClarityTheme.withAlpha(ClarityTheme.ACCENT, openAnim));
+			} else if (hov) {
+				GlassRenderer.renderGlassPanelWithColor(g, x, ry, navW - 2, navRowH - 2, 5.0f,
+						ClarityTheme.withAlpha(ClarityTheme.CARD_HOVER, openAnim), 0.0f);
+			}
+			g.drawString(font, trimText(SETTINGS_CATEGORIES[ci], navW - 10), x + 6, ry + 3,
+					sel ? ClarityTheme.TEXT_PRIMARY : (hov ? titleCol : subCol), false);
+		}
+		g.disableScissor();
 
-		// Row 2: Corner position (avoids WTHIT overlap!)
-		String cornerStr = switch (cfg.corner) {
-			case TOP_LEFT -> "Atas-Kiri";
-			case TOP_RIGHT -> "Atas-Kanan";
-			case BOTTOM_LEFT -> "Bawah-Kiri";
-			case BOTTOM_RIGHT -> "Bawah-Kanan";
-		};
-		renderWhitePill(g, x, y + 35, leftW, 16, "Posisi HUD: " + cornerStr,
-				inside(mx, my, x, y + 35, leftW, 16), openAnim);
+		// Options canvas (right of sub-nav)
+		int ox = x + navW + 4;
+		int ow = Math.max(80, leftW - navW - 4);
+		int half = (ow - 4) / 2;
+		String header = SETTINGS_CATEGORIES[settingsCat].toUpperCase(java.util.Locale.ROOT);
+		g.drawString(font, trimText(header, ow), ox + 2, y + 1, ClarityTheme.ACCENT, false);
 
-		// Row 3: Offset X
-		g.drawString(font, "Offset X", x + 2, y + 58, subCol, false);
-		renderWhitePill(g, x + 52, y + 55, 24, 15, "-4", inside(mx, my, x + 52, y + 55, 24, 15), openAnim);
-		g.drawString(font, cfg.offsetX + "px", x + 82, y + 58, titleCol, false);
-		renderWhitePill(g, x + leftW - 26, y + 55, 24, 15, "+4", inside(mx, my, x + leftW - 26, y + 55, 24, 15), openAnim);
+		switch (settingsCat) {
+			case 0 -> { // Tema & Gradasi
+				renderWhitePill(g, ox, y + 14, ow, 16, "Gradasi: " + trimText(mCfg.gradientPreset, ow - 48), inside(mx, my, ox, y + 14, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 34, ow, 16, "Teks Gradasi: " + (mCfg.gradientTextEnabled ? "ON" : "OFF"), inside(mx, my, ox, y + 34, ow, 16), openAnim);
+				drawSettingsStepper(g, ox, y + 54, ow, "Speed", String.format(java.util.Locale.ROOT, "%.1fx", mCfg.gradientSpeed), mx, my, titleCol, subCol);
+				String preset = gCfg.activePreset != null ? gCfg.activePreset.replace('_', ' ') : "LIQUID GLASS";
+				renderWhitePill(g, ox, y + 74, ow, 16, "Glass: " + trimText(preset, ow - 38), inside(mx, my, ox, y + 74, ow, 16), openAnim);
+			}
+			case 1 -> { // Kaca & Font
+				drawSettingsStepper(g, ox, y + 14, ow, "Opasitas", Math.round(gCfg.opacity * 100) + "%", mx, my, titleCol, subCol);
+				drawSettingsStepper(g, ox, y + 34, ow, "Blur", Math.round(gCfg.blurRadius) + "", mx, my, titleCol, subCol);
+				drawSettingsStepper(g, ox, y + 54, ow, "Radius", Math.round(gCfg.cornerRadius) + "px", mx, my, titleCol, subCol);
+				renderWhitePill(g, ox, y + 74, ow, 16, "Font: " + trimText(mCfg.lyricFont, ow - 34), inside(mx, my, ox, y + 74, ow, 16), openAnim);
+			}
+			case 2 -> { // Animasi
+				renderWhitePill(g, ox, y + 14, ow, 16, "Perf: " + (mCfg.performanceMode ? "Ultra" : "Normal"), inside(mx, my, ox, y + 14, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 34, ow, 16, "Dim Menu: " + (mCfg.dimInMenus ? "ON" : "OFF"), inside(mx, my, ox, y + 34, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 54, ow, 16, "Smooth UI: " + (gCfg.smoothTransition ? "ON" : "OFF"), inside(mx, my, ox, y + 54, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 74, ow, 16, "Beat Glow: " + (mCfg.lyricGlowBeat ? "ON" : "OFF"), inside(mx, my, ox, y + 74, ow, 16), openAnim);
+			}
+			case 3 -> { // Bubble SFX
+				renderWhitePill(g, ox, y + 14, half, 16, "SFX: " + (mCfg.uiBubbleSfx ? "ON" : "OFF"), inside(mx, my, ox, y + 14, half, 16), openAnim);
+				renderWhitePill(g, ox + half + 4, y + 14, half, 16, "Hover: " + (mCfg.uiHoverSfx ? "ON" : "OFF"), inside(mx, my, ox + half + 4, y + 14, half, 16), openAnim);
+				drawSettingsStepper(g, ox, y + 34, ow, "Volume", Math.round(mCfg.uiSfxVolume * 100) + "%", mx, my, titleCol, subCol);
+				drawSettingsStepper(g, ox, y + 54, ow, "Speed", String.format(java.util.Locale.ROOT, "%.2fx", mCfg.bubbleSpeed), mx, my, titleCol, subCol);
+				drawSettingsStepper(g, ox, y + 74, ow, "Pitch", (mCfg.bubblePitchShift >= 0 ? "+" : "") + mCfg.bubblePitchShift, mx, my, titleCol, subCol);
+				renderWhitePill(g, ox, y + 96, ow, 16, "Test Bubble Pop", inside(mx, my, ox, y + 96, ow, 16), openAnim);
+			}
+			case 4 -> { // Online
+				String resMode = (mCfg.resolverApiUrl != null && !mCfg.resolverApiUrl.isBlank()) ? "Cloud API" : "Lokal + Cache";
+				g.drawString(font, "Mode: " + resMode, ox + 2, y + 18, 0xFF4ADE80, false);
+				g.drawString(font, "Cache: " + formatCacheSizeMb(), ox + 2, y + 34, subCol, false);
+				renderWhitePill(g, ox, y + 54, ow, 16, "Hapus Cache Disk", inside(mx, my, ox, y + 54, ow, 16), openAnim);
+				g.drawString(font, "Auto-fallback YT/JS/SC", ox + 2, y + 78, subCol, false);
+			}
+			case 5 -> { // Lokal
+				g.drawString(font, "Folder: " + trimText(mCfg.musicFolder, ow - 44), ox + 2, y + 18, titleCol, false);
+				g.drawString(font, "Format: .ogg/.wav/.mp3", ox + 2, y + 34, subCol, false);
+				renderWhitePill(g, ox, y + 54, ow, 16, "Buka Folder Musik", inside(mx, my, ox, y + 54, ow, 16), openAnim);
+			}
+			case 6 -> { // Playlist
+				renderWhitePill(g, ox, y + 14, ow, 16, "Shuffle: " + (mCfg.shuffleEnabled ? "ON" : "OFF"), inside(mx, my, ox, y + 14, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 34, ow, 16, "Repeat: " + mCfg.repeatMode.name(), inside(mx, my, ox, y + 34, ow, 16), openAnim);
+				g.drawString(font, "Favorit: " + mCfg.favorites.size() + " lagu", ox + 2, y + 58, subCol, false);
+				g.drawString(font, "Riwayat: " + mCfg.playHistory.size() + " lagu", ox + 2, y + 74, subCol, false);
+			}
+			case 7 -> { // EQ & DSP
+				renderWhitePill(g, ox, y + 14, ow, 16, "Preset: " + mCfg.eqPreset, inside(mx, my, ox, y + 14, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 34, ow, 16, "Auto-Duck: " + (mCfg.autoDucking ? "ON" : "OFF"), inside(mx, my, ox, y + 34, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 54, ow, 16, "Vocal Boost: " + (mCfg.vocalBoost ? "ON" : "OFF"), inside(mx, my, ox, y + 54, ow, 16), openAnim);
+				drawSettingsStepper(g, ox, y + 74, ow, "Preamp", formatDb(mCfg.preampDb), mx, my, titleCol, subCol);
+			}
+			case 8 -> { // HUD & Lirik
+				renderWhitePill(g, ox, y + 14, half, 16, "HUD: " + (mCfg.enabled ? "ON" : "OFF"), inside(mx, my, ox, y + 14, half, 16), openAnim);
+				renderWhitePill(g, ox + half + 4, y + 14, half, 16, "Lirik: " + (mCfg.showLyrics ? "ON" : "OFF"), inside(mx, my, ox + half + 4, y + 14, half, 16), openAnim);
+				renderWhitePill(g, ox, y + 34, ow, 16, "Posisi: " + mCfg.corner.name().replace('_', ' '), inside(mx, my, ox, y + 34, ow, 16), openAnim);
+				drawSettingsStepper(g, ox, y + 54, ow, "Offset X", mCfg.offsetX + "px", mx, my, titleCol, subCol);
+				drawSettingsStepper(g, ox, y + 74, ow, "Offset Y", mCfg.offsetY + "px", mx, my, titleCol, subCol);
+				renderWhitePill(g, ox, y + 96, ow, 16, "F3 Hide: " + (mCfg.hideInF3 ? "ON" : "OFF"), inside(mx, my, ox, y + 96, ow, 16), openAnim);
+			}
+			case 9 -> { // Live Chat
+				renderWhitePill(g, ox, y + 14, ow, 16, "Auto-Hide Idle: " + (mCfg.autoHideDisconnectedChat ? "ON" : "OFF"), inside(mx, my, ox, y + 14, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 34, ow, 16, "Song Req (!sr): " + (mCfg.chatSongRequestEnabled ? "ON" : "OFF"), inside(mx, my, ox, y + 34, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 54, ow, 16, "Platform: " + mCfg.chatPlatform.name(), inside(mx, my, ox, y + 54, ow, 16), openAnim);
+			}
+			case 10 -> { // SociaBuzz
+				renderWhitePill(g, ox, y + 14, ow, 16, "Posisi: " + mCfg.mediaPosition.name().replace('_', ' '), inside(mx, my, ox, y + 14, ow, 16), openAnim);
+				drawSettingsStepper(g, ox, y + 34, ow, "Skala", Math.round(mCfg.mediaScale * 100) + "%", mx, my, titleCol, subCol);
+				renderWhitePill(g, ox, y + 54, ow, 16, "Test MediaShare", inside(mx, my, ox, y + 54, ow, 16), openAnim);
+			}
+			default -> { // Sistem
+				renderWhitePill(g, ox, y + 14, ow, 16, "Perf: " + (mCfg.performanceMode ? "Ultra" : "Normal"), inside(mx, my, ox, y + 14, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 34, ow, 16, "Hapus Cache (" + formatCacheSizeMb() + ")", inside(mx, my, ox, y + 34, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 54, ow, 16, "Reset Semua Setting", inside(mx, my, ox, y + 54, ow, 16), openAnim);
+			}
+		}
+	}
 
-		// Row 4: Offset Y
-		g.drawString(font, "Offset Y", x + 2, y + 77, subCol, false);
-		renderWhitePill(g, x + 52, y + 74, 24, 15, "-4", inside(mx, my, x + 52, y + 74, 24, 15), openAnim);
-		g.drawString(font, cfg.offsetY + "px", x + 82, y + 77, titleCol, false);
-		renderWhitePill(g, x + leftW - 26, y + 74, 24, 15, "+4", inside(mx, my, x + leftW - 26, y + 74, 24, 15), openAnim);
-
-		// Row 5: Hide F3 | Dim Menus
-		renderWhitePill(g, x, y + 94, half, 16, "F3 Hide: " + (cfg.hideInF3 ? "ON" : "OFF"),
-				inside(mx, my, x, y + 94, half, 16), openAnim);
-		renderWhitePill(g, x + half + 4, y + 94, half, 16, "Dim Menu: " + (cfg.dimInMenus ? "ON" : "OFF"),
-				inside(mx, my, x + half + 4, y + 94, half, 16), openAnim);
-
-		// Row 6: Performance Mode | Auto-Ducking
-		renderWhitePill(g, x, y + 114, half, 16, "Perf: " + (cfg.performanceMode ? "Ultra" : "Normal"),
-				inside(mx, my, x, y + 114, half, 16), openAnim);
-		renderWhitePill(g, x + half + 4, y + 114, half, 16, "Duck: " + (cfg.autoDucking ? "ON" : "OFF"),
-				inside(mx, my, x + half + 4, y + 114, half, 16), openAnim);
+	private void drawSettingsStepper(GuiGraphics g, int x, int y, int w, String label, String value,
+									 int mx, int my, int titleCol, int subCol) {
+		g.drawString(font, label, x + 2, y + 4, subCol, false);
+		renderWhitePill(g, x + w - 58, y, 16, 15, "-", inside(mx, my, x + w - 58, y, 16, 15), openAnim);
+		int vw = font.width(value);
+		g.drawString(font, value, x + w - 40 + (22 - vw) / 2, y + 4, titleCol, false);
+		renderWhitePill(g, x + w - 16, y, 16, 15, "+", inside(mx, my, x + w - 16, y, 16, 15), openAnim);
 	}
 
 	private void renderSettingsRightPanel(GuiGraphics g, int x, int y, int h, int mx, int my, int titleCol, int subCol) {
-		GlassConfig gCfg = GlassConfig.get();
 		MusicConfig mCfg = MusicConfig.get();
+		ClarityGradientTheme.GradientPreset preset = ClarityGradientTheme.byName(mCfg.gradientPreset);
 		int ix = x + 10;
 		int iw = rightW - 20;
-		g.drawString(font, "TEMA GLASS & SISTEM", ix, y + 8, subCol, false);
+		g.drawString(font, "LIVE PREVIEW STUDIO", ix, y + 8, subCol, false);
 
-		// Theme Preset switcher
-		String preset = gCfg.activePreset != null ? gCfg.activePreset : "LIQUID_GLASS";
-		renderWhitePill(g, ix, y + 22, iw, 16, "Tema: " + preset.replace('_', ' '),
-				inside(mx, my, ix, y + 22, iw, 16), openAnim);
+		// Live Gradient Preview Card
+		int cardY = y + 22;
+		int cardH = 58;
+		GlassRenderer.renderGlassPanelWithColor(g, ix, cardY, iw, cardH, 8.0f,
+				ClarityTheme.withAlpha(0xC00B0E17, openAnim), 0.25f * openAnim);
+		GradientRenderer.fillHorizontalGradient(g, ix + 6, cardY + 6, iw - 12, 3, preset, mCfg.gradientSpeed, openAnim);
+		GradientRenderer.drawGradientText(g, font, trimText("Clarity Glass", iw - 14), ix + 7, cardY + 14,
+				preset, mCfg.gradientSpeed, openAnim, false);
+		g.drawString(font, trimText(preset.name(), iw - 14), ix + 7, cardY + 26, subCol, false);
+		g.fill(ix + 7, cardY + 42, ix + iw - 7, cardY + 45, 0x33FFFFFF);
+		GradientRenderer.fillHorizontalGradient(g, ix + 7, cardY + 42, Math.max(12, Math.round((iw - 14) * 0.65f)), 3,
+				preset, mCfg.gradientSpeed, openAnim);
 
-		// Opacity stepper
-		g.drawString(font, "Opasitas", ix, y + 45, subCol, false);
-		renderWhitePill(g, ix + iw - 56, y + 42, 18, 14, "-", inside(mx, my, ix + iw - 56, y + 42, 18, 14), openAnim);
-		g.drawString(font, Math.round(gCfg.opacity * 100) + "%", ix + iw - 36, y + 45, titleCol, false);
-		renderWhitePill(g, ix + iw - 18, y + 42, 18, 14, "+", inside(mx, my, ix + iw - 18, y + 42, 18, 14), openAnim);
+		g.drawString(font, trimText("SFX: " + (mCfg.uiBubbleSfx ? "ON" : "OFF") + " " + String.format(java.util.Locale.ROOT, "%.2fx", mCfg.bubbleSpeed), iw),
+				ix, y + 88, titleCol, false);
+		g.drawString(font, trimText("Cache: " + formatCacheSizeMb(), iw), ix, y + 100, 0xFF4ADE80, false);
 
-		// Blur stepper
-		g.drawString(font, "Blur", ix, y + 63, subCol, false);
-		renderWhitePill(g, ix + iw - 56, y + 60, 18, 14, "-", inside(mx, my, ix + iw - 56, y + 60, 18, 14), openAnim);
-		g.drawString(font, Math.round(gCfg.blurRadius) + "", ix + iw - 34, y + 63, titleCol, false);
-		renderWhitePill(g, ix + iw - 18, y + 60, 18, 14, "+", inside(mx, my, ix + iw - 18, y + 60, 18, 14), openAnim);
-
-		// Bubble SFX toggle
-		renderWhitePill(g, ix, y + 79, iw, 15,
-				"Bubble SFX: " + (mCfg.uiBubbleSfx ? "ON" : "OFF") + " (" + Math.round(mCfg.uiSfxVolume * 100) + "%)",
-				inside(mx, my, ix, y + 79, iw, 15), openAnim);
-
-		// Resolver mode status
-		String resolverMode = (mCfg.resolverApiUrl != null && !mCfg.resolverApiUrl.isBlank())
-				? "Resolver: Cloud API"
-				: "Resolver: Lokal + Cache";
-		g.drawString(font, trimText(resolverMode, iw), ix, y + 99, 0xFF4ADE80, false);
-
-		// Cache clear button & Reset button
-		String cacheLabel = "Hapus Cache (" + formatCacheSizeMb() + ")";
-		renderWhitePill(g, ix, y + 114, iw, 16, cacheLabel,
-				inside(mx, my, ix, y + 114, iw, 16), openAnim);
-
-		renderWhitePill(g, ix, y + h - 24, iw, 16, "Reset Pengaturan",
-				inside(mx, my, ix, y + h - 24, iw, 16), openAnim);
+		renderWhitePill(g, ix, y + h - 44, iw, 16, "Test Bubble Pop", inside(mx, my, ix, y + h - 44, iw, 16), openAnim);
+		renderWhitePill(g, ix, y + h - 24, iw, 16, "Reset Pengaturan", inside(mx, my, ix, y + h - 24, iw, 16), openAnim);
 
 		if (System.currentTimeMillis() < settingsToastUntilMs && !settingsToast.isBlank()) {
-			g.drawString(font, trimText(settingsToast, iw), ix, y + h - 38, 0xFF4ADE80, false);
+			g.drawString(font, trimText(settingsToast, iw), ix, y + h - 58, 0xFF4ADE80, false);
 		}
 	}
 
 	private boolean handleSettingsClick(double mx, double my, int px, int leftX, int bodyY) {
 		MusicConfig mCfg = MusicConfig.get();
 		GlassConfig gCfg = GlassConfig.get();
-		int half = (leftW - 4) / 2;
 
-		if (inside(mx, my, leftX, bodyY + 15, half, 16)) {
-			mCfg.enabled = !mCfg.enabled;
-			mCfg.save();
-			return true;
-		}
-		if (inside(mx, my, leftX + half + 4, bodyY + 15, half, 16)) {
-			mCfg.hudStyle = mCfg.hudStyle == MusicConfig.HudStyle.VINYL_WAVE
-					? MusicConfig.HudStyle.MINIMAL_CARD : MusicConfig.HudStyle.VINYL_WAVE;
-			mCfg.save();
-			return true;
-		}
-		if (inside(mx, my, leftX, bodyY + 35, leftW, 16)) {
-			var vals = MusicConfig.HudCorner.values();
-			mCfg.corner = vals[(mCfg.corner.ordinal() + 1) % vals.length];
-			mCfg.save();
-			return true;
-		}
-		if (inside(mx, my, leftX + 52, bodyY + 55, 24, 15)) {
-			mCfg.offsetX = Math.max(0, mCfg.offsetX - 4);
-			mCfg.save();
-			return true;
-		}
-		if (inside(mx, my, leftX + leftW - 26, bodyY + 55, 24, 15)) {
-			mCfg.offsetX = Math.min(200, mCfg.offsetX + 4);
-			mCfg.save();
-			return true;
-		}
-		if (inside(mx, my, leftX + 52, bodyY + 74, 24, 15)) {
-			mCfg.offsetY = Math.max(0, mCfg.offsetY - 4);
-			mCfg.save();
-			return true;
-		}
-		if (inside(mx, my, leftX + leftW - 26, bodyY + 74, 24, 15)) {
-			mCfg.offsetY = Math.min(200, mCfg.offsetY + 4);
-			mCfg.save();
-			return true;
-		}
-		if (inside(mx, my, leftX, bodyY + 94, half, 16)) {
-			mCfg.hideInF3 = !mCfg.hideInF3;
-			mCfg.save();
-			return true;
-		}
-		if (inside(mx, my, leftX + half + 4, bodyY + 94, half, 16)) {
-			mCfg.dimInMenus = !mCfg.dimInMenus;
-			mCfg.save();
-			return true;
-		}
-		if (inside(mx, my, leftX, bodyY + 114, half, 16)) {
-			mCfg.performanceMode = !mCfg.performanceMode;
-			mCfg.save();
-			BubbleSfxEngine.get().play(mCfg.performanceMode ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
-			return true;
-		}
-		if (inside(mx, my, leftX + half + 4, bodyY + 114, half, 16)) {
-			mCfg.autoDucking = !mCfg.autoDucking;
-			mCfg.save();
-			BubbleSfxEngine.get().play(mCfg.autoDucking ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
-			return true;
+		// Sub-nav clicks (12 categories)
+		int navW = 74;
+		int navRowH = 16;
+		for (int i = 0; i < 8; i++) {
+			int ci = settingsCatScroll + i;
+			if (ci >= SETTINGS_CATEGORIES.length) break;
+			if (inside(mx, my, leftX, bodyY + i * navRowH, navW - 2, navRowH - 1)) {
+				settingsCat = ci;
+				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.TAB);
+				return true;
+			}
 		}
 
-		// Right panel clicks
+		int ox = leftX + navW + 4;
+		int ow = Math.max(80, leftW - navW - 4);
+		int half = (ow - 4) / 2;
+		switch (settingsCat) {
+			case 0 -> { // Tema & Gradasi
+				if (inside(mx, my, ox, bodyY + 14, ow, 16)) {
+					var list = ClarityGradientTheme.PRESETS;
+					int idx = 0;
+					for (int i = 0; i < list.size(); i++) {
+						if (list.get(i).name().equalsIgnoreCase(mCfg.gradientPreset)) idx = i;
+					}
+					mCfg.gradientPreset = list.get((idx + 1) % list.size()).name();
+					mCfg.save();
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+					return true;
+				}
+				if (inside(mx, my, ox, bodyY + 34, ow, 16)) {
+					mCfg.gradientTextEnabled = !mCfg.gradientTextEnabled;
+					mCfg.save();
+					BubbleSfxEngine.get().play(mCfg.gradientTextEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
+					return true;
+				}
+				if (inside(mx, my, ox + ow - 58, bodyY + 54, 16, 15)) {
+					mCfg.gradientSpeed = Math.max(0.1f, mCfg.gradientSpeed - 0.2f);
+					mCfg.save();
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+					return true;
+				}
+				if (inside(mx, my, ox + ow - 16, bodyY + 54, 16, 15)) {
+					mCfg.gradientSpeed = Math.min(3.0f, mCfg.gradientSpeed + 0.2f);
+					mCfg.save();
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+					return true;
+				}
+				if (inside(mx, my, ox, bodyY + 74, ow, 16)) {
+					String[] presets = { "LIQUID_GLASS", "CLEAR", "FROSTED", "DARK_SMOKE" };
+					int curIdx = 0;
+					for (int i = 0; i < presets.length; i++) if (presets[i].equals(gCfg.activePreset)) curIdx = i;
+					String nextPreset = presets[(curIdx + 1) % presets.length];
+					gCfg.activePreset = nextPreset;
+					GlassConfig.ThemeProfile prof = GlassConfig.defaultProfileFor(nextPreset);
+					gCfg.blurRadius = prof.blurRadius;
+					gCfg.darkness = prof.darkness;
+					gCfg.opacity = prof.opacity;
+					gCfg.cornerRadius = prof.cornerRadius;
+					gCfg.borderHighlight = prof.borderHighlight;
+					gCfg.refraction = prof.refraction;
+					gCfg.tintHex = prof.tintHex;
+					gCfg.save();
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+					return true;
+				}
+			}
+			case 1 -> { // Kaca & Font
+				if (inside(mx, my, ox + ow - 58, bodyY + 14, 16, 15)) { gCfg.opacity = Math.max(0.10f, gCfg.opacity - 0.05f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 14, 16, 15)) { gCfg.opacity = Math.min(0.95f, gCfg.opacity + 0.05f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 58, bodyY + 34, 16, 15)) { gCfg.blurRadius = Math.max(0.0f, gCfg.blurRadius - 5.0f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 34, 16, 15)) { gCfg.blurRadius = Math.min(80.0f, gCfg.blurRadius + 5.0f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 58, bodyY + 54, 16, 15)) { gCfg.cornerRadius = Math.max(4.0f, gCfg.cornerRadius - 2.0f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 54, 16, 15)) { gCfg.cornerRadius = Math.min(20.0f, gCfg.cornerRadius + 2.0f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox, bodyY + 74, ow, 16)) {
+					var fonts = MusicConfig.LYRIC_FONTS;
+					int idx = Math.max(0, fonts.indexOf(mCfg.lyricFont));
+					mCfg.lyricFont = fonts.get((idx + 1) % fonts.size());
+					mCfg.save();
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+					return true;
+				}
+			}
+			case 2 -> { // Animasi
+				if (inside(mx, my, ox, bodyY + 14, ow, 16)) { mCfg.performanceMode = !mCfg.performanceMode; mCfg.save(); BubbleSfxEngine.get().play(mCfg.performanceMode ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox, bodyY + 34, ow, 16)) { mCfg.dimInMenus = !mCfg.dimInMenus; mCfg.save(); BubbleSfxEngine.get().play(mCfg.dimInMenus ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox, bodyY + 54, ow, 16)) { gCfg.smoothTransition = !gCfg.smoothTransition; gCfg.save(); BubbleSfxEngine.get().play(gCfg.smoothTransition ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox, bodyY + 74, ow, 16)) { mCfg.lyricGlowBeat = !mCfg.lyricGlowBeat; mCfg.save(); BubbleSfxEngine.get().play(mCfg.lyricGlowBeat ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+			}
+			case 3 -> { // Bubble SFX
+				if (inside(mx, my, ox, bodyY + 14, half, 16)) { mCfg.uiBubbleSfx = !mCfg.uiBubbleSfx; mCfg.save(); BubbleSfxEngine.get().play(mCfg.uiBubbleSfx ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox + half + 4, bodyY + 14, half, 16)) { mCfg.uiHoverSfx = !mCfg.uiHoverSfx; mCfg.save(); BubbleSfxEngine.get().play(mCfg.uiHoverSfx ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox + ow - 58, bodyY + 34, 16, 15)) { mCfg.uiSfxVolume = Math.max(0.0f, mCfg.uiSfxVolume - 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 34, 16, 15)) { mCfg.uiSfxVolume = Math.min(1.0f, mCfg.uiSfxVolume + 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 58, bodyY + 54, 16, 15)) { mCfg.bubbleSpeed = Math.max(0.75f, mCfg.bubbleSpeed - 0.15f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 54, 16, 15)) { mCfg.bubbleSpeed = Math.min(2.0f, mCfg.bubbleSpeed + 0.15f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 58, bodyY + 74, 16, 15)) { mCfg.bubblePitchShift = Math.max(-6, mCfg.bubblePitchShift - 1); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 74, 16, 15)) { mCfg.bubblePitchShift = Math.min(6, mCfg.bubblePitchShift + 1); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox, bodyY + 96, ow, 16)) { BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+			}
+			case 4 -> { // Online
+				if (inside(mx, my, ox, bodyY + 54, ow, 16)) {
+					int deleted = clearDiskCache();
+					settingsToast = "Cache dihapus (" + deleted + " file)";
+					settingsToastUntilMs = System.currentTimeMillis() + 2500L;
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
+					return true;
+				}
+			}
+			case 5 -> { // Lokal
+				if (inside(mx, my, ox, bodyY + 54, ow, 16)) {
+					try {
+						java.nio.file.Path dir = mCfg.resolveMusicDirectory();
+						java.nio.file.Files.createDirectories(dir);
+						net.minecraft.util.Util.getPlatform().openPath(dir);
+						BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
+					} catch (Exception ignored) {
+						BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.ERROR);
+					}
+					return true;
+				}
+			}
+			case 6 -> { // Playlist
+				if (inside(mx, my, ox, bodyY + 14, ow, 16)) { mCfg.shuffleEnabled = !mCfg.shuffleEnabled; mCfg.save(); BubbleSfxEngine.get().play(mCfg.shuffleEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox, bodyY + 34, ow, 16)) {
+					var vals = MusicConfig.RepeatMode.values();
+					mCfg.repeatMode = vals[(mCfg.repeatMode.ordinal() + 1) % vals.length];
+					mCfg.save();
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+					return true;
+				}
+			}
+			case 7 -> { // EQ & DSP
+				if (inside(mx, my, ox, bodyY + 14, ow, 16)) {
+					String[] presets = { "Flat", "Bass Boost", "Vocal Clear", "Rock", "EDM" };
+					int idx = 0;
+					for (int i = 0; i < presets.length; i++) if (presets[i].equalsIgnoreCase(mCfg.eqPreset)) idx = i;
+					mCfg.eqPreset = presets[(idx + 1) % presets.length];
+					mCfg.save();
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+					return true;
+				}
+				if (inside(mx, my, ox, bodyY + 34, ow, 16)) { mCfg.autoDucking = !mCfg.autoDucking; mCfg.save(); BubbleSfxEngine.get().play(mCfg.autoDucking ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox, bodyY + 54, ow, 16)) { mCfg.vocalBoost = !mCfg.vocalBoost; mCfg.save(); BubbleSfxEngine.get().play(mCfg.vocalBoost ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox + ow - 58, bodyY + 74, 16, 15)) { mCfg.preampDb = Math.max(-12.0f, mCfg.preampDb - 1.0f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 74, 16, 15)) { mCfg.preampDb = Math.min(12.0f, mCfg.preampDb + 1.0f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+			}
+			case 8 -> { // HUD & Lirik
+				if (inside(mx, my, ox, bodyY + 14, half, 16)) { mCfg.enabled = !mCfg.enabled; mCfg.save(); BubbleSfxEngine.get().play(mCfg.enabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox + half + 4, bodyY + 14, half, 16)) { mCfg.showLyrics = !mCfg.showLyrics; mCfg.save(); BubbleSfxEngine.get().play(mCfg.showLyrics ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox, bodyY + 34, ow, 16)) { var vals = MusicConfig.HudCorner.values(); mCfg.corner = vals[(mCfg.corner.ordinal() + 1) % vals.length]; mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 58, bodyY + 54, 16, 15)) { mCfg.offsetX = Math.max(0, mCfg.offsetX - 4); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 54, 16, 15)) { mCfg.offsetX = Math.min(200, mCfg.offsetX + 4); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 58, bodyY + 74, 16, 15)) { mCfg.offsetY = Math.max(0, mCfg.offsetY - 4); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 74, 16, 15)) { mCfg.offsetY = Math.min(200, mCfg.offsetY + 4); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox, bodyY + 96, ow, 16)) { mCfg.hideInF3 = !mCfg.hideInF3; mCfg.save(); BubbleSfxEngine.get().play(mCfg.hideInF3 ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+			}
+			case 9 -> { // Live Chat
+				if (inside(mx, my, ox, bodyY + 14, ow, 16)) { mCfg.autoHideDisconnectedChat = !mCfg.autoHideDisconnectedChat; mCfg.save(); BubbleSfxEngine.get().play(mCfg.autoHideDisconnectedChat ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox, bodyY + 34, ow, 16)) { mCfg.chatSongRequestEnabled = !mCfg.chatSongRequestEnabled; mCfg.save(); BubbleSfxEngine.get().play(mCfg.chatSongRequestEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox, bodyY + 54, ow, 16)) { var vals = MusicConfig.ChatPlatform.values(); mCfg.chatPlatform = vals[(mCfg.chatPlatform.ordinal() + 1) % vals.length]; mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+			}
+			case 10 -> { // SociaBuzz
+				if (inside(mx, my, ox, bodyY + 14, ow, 16)) { var vals = MusicConfig.MediaPosition.values(); mCfg.mediaPosition = vals[(mCfg.mediaPosition.ordinal() + 1) % vals.length]; mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 58, bodyY + 34, 16, 15)) { mCfg.mediaScale = Math.max(0.6f, mCfg.mediaScale - 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 34, 16, 15)) { mCfg.mediaScale = Math.min(1.6f, mCfg.mediaScale + 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox, bodyY + 54, ow, 16)) {
+					SociaBuzzManager.get().triggerTestMediaShare();
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
+					onClose();
+					return true;
+				}
+			}
+			default -> { // Sistem
+				if (inside(mx, my, ox, bodyY + 14, ow, 16)) { mCfg.performanceMode = !mCfg.performanceMode; mCfg.save(); BubbleSfxEngine.get().play(mCfg.performanceMode ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox, bodyY + 34, ow, 16)) {
+					int deleted = clearDiskCache();
+					settingsToast = "Cache dihapus (" + deleted + " file)";
+					settingsToastUntilMs = System.currentTimeMillis() + 2500L;
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
+					return true;
+				}
+				if (inside(mx, my, ox, bodyY + 54, ow, 16)) {
+					resetAllSettings(mCfg, gCfg);
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.POPUP_CLOSE);
+					return true;
+				}
+			}
+		}
+
+		// Right panel buttons
 		int rightX = px + panelW - rightW - 12;
 		int rightH = PANEL_H - 36;
 		int ix = rightX + 10;
 		int iw = rightW - 20;
-		if (inside(mx, my, ix, bodyY + 22, iw, 16)) {
-			String[] presets = { "LIQUID_GLASS", "CLEAR", "FROSTED", "DARK_SMOKE" };
-			int curIdx = 0;
-			for (int i = 0; i < presets.length; i++) {
-				if (presets[i].equals(gCfg.activePreset)) curIdx = i;
-			}
-			String nextPreset = presets[(curIdx + 1) % presets.length];
-			gCfg.activePreset = nextPreset;
-			GlassConfig.ThemeProfile prof = GlassConfig.defaultProfileFor(nextPreset);
-			gCfg.blurRadius = prof.blurRadius;
-			gCfg.darkness = prof.darkness;
-			gCfg.opacity = prof.opacity;
-			gCfg.cornerRadius = prof.cornerRadius;
-			gCfg.borderHighlight = prof.borderHighlight;
-			gCfg.refraction = prof.refraction;
-			gCfg.tintHex = prof.tintHex;
-			gCfg.save();
-			return true;
-		}
-		if (inside(mx, my, ix + iw - 56, bodyY + 42, 18, 14)) {
-			gCfg.opacity = Math.max(0.10f, gCfg.opacity - 0.05f);
-			gCfg.save();
-			return true;
-		}
-		if (inside(mx, my, ix + iw - 18, bodyY + 42, 18, 14)) {
-			gCfg.opacity = Math.min(0.95f, gCfg.opacity + 0.05f);
-			gCfg.save();
-			return true;
-		}
-		if (inside(mx, my, ix + iw - 56, bodyY + 60, 18, 14)) {
-			gCfg.blurRadius = Math.max(0.0f, gCfg.blurRadius - 5.0f);
-			gCfg.save();
-			return true;
-		}
-		if (inside(mx, my, ix + iw - 18, bodyY + 60, 18, 14)) {
-			gCfg.blurRadius = Math.min(80.0f, gCfg.blurRadius + 5.0f);
-			gCfg.save();
-			return true;
-		}
-		if (inside(mx, my, ix, bodyY + 79, iw, 15)) {
-			mCfg.uiBubbleSfx = !mCfg.uiBubbleSfx;
-			mCfg.save();
-			BubbleSfxEngine.get().play(mCfg.uiBubbleSfx ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
-			return true;
-		}
-		if (inside(mx, my, ix, bodyY + 114, iw, 16)) {
-			int deleted = clearDiskCache();
-			settingsToast = "Cache dihapus (" + deleted + " file)";
-			settingsToastUntilMs = System.currentTimeMillis() + 2500L;
+		if (inside(mx, my, ix, bodyY + rightH - 44, iw, 16)) {
+			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
 			return true;
 		}
 		if (inside(mx, my, ix, bodyY + rightH - 24, iw, 16)) {
-			mCfg.enabled = true;
-			mCfg.corner = MusicConfig.HudCorner.BOTTOM_RIGHT;
-			mCfg.offsetX = 12;
-			mCfg.offsetY = 12;
-			mCfg.hideInF3 = true;
-			mCfg.dimInMenus = true;
-			mCfg.performanceMode = false;
-			mCfg.save();
-			gCfg.activePreset = "LIQUID_GLASS";
-			GlassConfig.ThemeProfile prof = GlassConfig.defaultProfileFor("LIQUID_GLASS");
-			gCfg.blurRadius = prof.blurRadius;
-			gCfg.opacity = prof.opacity;
-			gCfg.smoothTransition = true;
-			gCfg.save();
-			settingsToast = "Pengaturan direset";
-			settingsToastUntilMs = System.currentTimeMillis() + 2500L;
+			resetAllSettings(mCfg, gCfg);
+			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.POPUP_CLOSE);
 			return true;
 		}
 		return false;
+	}
+
+	private void resetAllSettings(MusicConfig mCfg, GlassConfig gCfg) {
+		mCfg.enabled = true;
+		mCfg.corner = MusicConfig.HudCorner.BOTTOM_RIGHT;
+		mCfg.offsetX = 12;
+		mCfg.offsetY = 12;
+		mCfg.hideInF3 = true;
+		mCfg.dimInMenus = true;
+		mCfg.performanceMode = false;
+		mCfg.bubbleSpeed = 1.35f;
+		mCfg.bubblePitchShift = 0;
+		mCfg.gradientPreset = "Obsidian Glass";
+		mCfg.gradientSpeed = 1.0f;
+		mCfg.gradientTextEnabled = true;
+		mCfg.save();
+		gCfg.activePreset = "LIQUID_GLASS";
+		GlassConfig.ThemeProfile prof = GlassConfig.defaultProfileFor("LIQUID_GLASS");
+		gCfg.blurRadius = prof.blurRadius;
+		gCfg.opacity = prof.opacity;
+		gCfg.smoothTransition = true;
+		gCfg.save();
+		settingsToast = "Pengaturan direset";
+		settingsToastUntilMs = System.currentTimeMillis() + 2500L;
 	}
 
 	private static String formatCacheSizeMb() {
