@@ -72,6 +72,7 @@ public final class MusicExpandedScreen extends Screen {
 	private int settingsCatScroll = 0;
 	private int lastHoveredSettingsCat = -1;
 	private final ClarityColorWheelWidget colorWheel = new ClarityColorWheelWidget();
+	private final FloatingWaveformDock bottomDock = new FloatingWaveformDock();
 	private final int[] wheelStops = new int[3];
 	private static final String[] SETTINGS_CATEGORIES = {
 			"Tema & Warna", "Kaca & Font", "Animasi", "Bubble SFX",
@@ -156,7 +157,8 @@ public final class MusicExpandedScreen extends Screen {
 	}
 
 	private int panelTop() {
-		return Math.max(42, (height - PANEL_H) / 2);
+		int dockReserve = activeTab == TabMode.SETTINGS ? 0 : 34;
+		return Math.max(22, (height - PANEL_H - dockReserve) / 2);
 	}
 
 	@Override
@@ -211,24 +213,30 @@ public final class MusicExpandedScreen extends Screen {
 			chatBox.setWidth(Math.max(60, leftW - 12));
 		}
 
-		// Obsidian Liquid Glass Window + Hairline Border (live global 2-color gradient)
+		// Obsidian Liquid Glass Window + Hairline Border (live DynamicColorResolver v3 + 2-color Wheel)
+		ClarityThemeConfig tc = ClarityThemeConfig.get();
 		MusicConfig themeCfg = MusicConfig.get();
 		MusicConfig.TargetGrad winGrad = themeCfg.targetGrad(4);
 		MusicConfig.TargetGrad brdGrad = themeCfg.targetGrad(1);
-		int winBgCol = winGrad.enabled
-				? ClarityTheme.withAlpha((Math.round(winGrad.opacity * 230) << 24) | (ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(4), 0.35f, themeCfg.gradientSpeed, true) & 0x00FFFFFF), openAnim)
-				: ClarityTheme.withAlpha(ClarityTheme.WINDOW_BG, openAnim);
-		int brdCol = brdGrad.enabled
-				? ClarityTheme.withAlpha((0xCC << 24) | (ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(1), 0.5f, themeCfg.gradientSpeed, true) & 0x00FFFFFF), openAnim)
-				: ClarityTheme.withAlpha(ClarityTheme.HAIRLINE, openAnim);
+		int winBgCol;
+		int brdCol;
+		if (tc.dynamicEngineEnabled) {
+			winBgCol = ClarityTheme.withAlpha(DynamicColorResolver.resolve(tc.windowGlass, 0.4f, smoothedWaves), openAnim);
+			brdCol = ClarityTheme.withAlpha(DynamicColorResolver.resolve(tc.cardBorder, 0.5f, smoothedWaves), openAnim);
+		} else {
+			winBgCol = winGrad.enabled
+					? ClarityTheme.withAlpha((Math.round(winGrad.opacity * 230) << 24) | (ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(4), 0.35f, themeCfg.gradientSpeed, true) & 0x00FFFFFF), openAnim)
+					: ClarityTheme.withAlpha(ClarityTheme.WINDOW_BG, openAnim);
+			brdCol = brdGrad.enabled
+					? ClarityTheme.withAlpha((0xCC << 24) | (ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(1), 0.5f, themeCfg.gradientSpeed, true) & 0x00FFFFFF), openAnim)
+					: ClarityTheme.withAlpha(ClarityTheme.HAIRLINE, openAnim);
+		}
 		GlassRenderer.renderGlassPanelWithColor(g, px - 1, py - 1, panelW + 2, PANEL_H + 2,
 				ClarityTheme.WINDOW_RADIUS + 1.0f, brdCol, 0.0f);
 		GlassRenderer.renderGlassPanelWithColor(g, px, py, panelW, PANEL_H,
 				ClarityTheme.WINDOW_RADIUS, winBgCol, 0.40f * openAnim);
-		if (winGrad.enabled) {
-			GradientRenderer.fillHorizontalGradient(g, px + 6, py + 1, panelW - 12, 2,
-					ClarityGradientTheme.forTarget(4), themeCfg.gradientSpeed, 0.55f * openAnim);
-		}
+		// Subtle 1px top specular glass rim (pure Liquid Glass, zero RGB)
+		g.fill(px + 14, py + 1, px + panelW - 14, py + 2, ClarityTheme.withAlpha(0x38FFFFFF, openAnim));
 		// Left Icon Rail (#80080A0F) + 1px hairline separator
 		GlassRenderer.renderGlassPanelWithColor(g, px, py, railW, PANEL_H,
 				ClarityTheme.WINDOW_RADIUS, ClarityTheme.withAlpha(ClarityTheme.RAIL_BG, openAnim), 0.0f);
@@ -271,6 +279,9 @@ public final class MusicExpandedScreen extends Screen {
 		}
 
 		int closeBtnX = px + panelW - 22;
+		int hr = java.time.LocalTime.now().getHour();
+		String greeting = hr < 12 ? "Good Morning" : (hr < 18 ? "Good Afternoon" : "Good Evening");
+		g.drawString(font, greeting, closeBtnX - font.width(greeting) - 8, py + 9, ClarityTheme.withAlpha(subColor, 0.85f * openAnim), false);
 		boolean closeHov = inside(mouseX, mouseY, closeBtnX, py + 6, 16, 14);
 		GlassRenderer.renderGlassPanelWithColor(g, closeBtnX, py + 6, 16, 14, 5.0f,
 				ClarityTheme.withAlpha(closeHov ? ClarityTheme.DANGER : ClarityTheme.CARD_SURFACE, openAnim), 0.0f);
@@ -635,6 +646,11 @@ public final class MusicExpandedScreen extends Screen {
 		g.drawString(font, ">|", nextX, ctrlY + 6, inside(mouseX, mouseY, nextX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor, false);
 		}
 
+		// Floating Bottom 44-Bar Waveform Player Dock (below Main Window, hidden in Settings)
+		if (activeTab != TabMode.SETTINGS) {
+			bottomDock.render(g, font, renderer, state, smoothedWaves,
+					px, py, panelW, PANEL_H, height, mouseX, mouseY, openAnim);
+		}
 		// Render floating source dropdown (solid dark-glass background)
 		if (activeTab == TabMode.ONLINE && isSourceDropdownOpen) {
 			renderSourceDropdownPopup(g, leftX, bodyY, mouseX, mouseY, titleColor, subColor);
@@ -960,11 +976,20 @@ public final class MusicExpandedScreen extends Screen {
 
 	private void renderPillTab(GuiGraphics g, int x, int y, int w, int h, String label, boolean active, boolean hover, float alpha) {
 		MusicConfig cfg = MusicConfig.get();
-		MusicConfig.TargetGrad accG = cfg.targetGrad(5);
-		MusicConfig.TargetGrad brdG = cfg.targetGrad(1);
-		int accRgb = (accG.enabled ? ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(5), 0.5f, cfg.gradientSpeed, true) : 0xFF38BDF8) & 0x00FFFFFF;
-		int brdRgb = (brdG.enabled ? ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(1), 0.5f, cfg.gradientSpeed, true) : 0xFFFFFFFF) & 0x00FFFFFF;
-		int border = withAlpha(active ? ((0xCC << 24) | accRgb) : (hover ? ((0x66 << 24) | brdRgb) : ((brdG.enabled ? 0x66 : 0x24) << 24 | brdRgb)), alpha);
+		ClarityThemeConfig tc = ClarityThemeConfig.get();
+		int accRgb;
+		int brdRgb;
+		if (tc.dynamicEngineEnabled) {
+			accRgb = DynamicColorResolver.resolve(tc.accentAndControls, 0.5f, smoothedWaves) & 0x00FFFFFF;
+			brdRgb = DynamicColorResolver.resolve(tc.cardBorder, 0.5f, smoothedWaves) & 0x00FFFFFF;
+		} else {
+			MusicConfig.TargetGrad accG = cfg.targetGrad(5);
+			MusicConfig.TargetGrad brdG = cfg.targetGrad(1);
+			accRgb = (accG.enabled ? ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(5), 0.5f, cfg.gradientSpeed, true) : 0xFF38BDF8) & 0x00FFFFFF;
+			brdRgb = (brdG.enabled ? ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(1), 0.5f, cfg.gradientSpeed, true) : 0xFFFFFFFF) & 0x00FFFFFF;
+		}
+		boolean customBrd = tc.dynamicEngineEnabled || cfg.targetGrad(1).enabled;
+		int border = withAlpha(active ? ((0xCC << 24) | accRgb) : (hover ? ((0x77 << 24) | brdRgb) : (((customBrd ? 0x66 : 0x24) << 24) | brdRgb)), alpha);
 		int bg = withAlpha(active ? ((0x38 << 24) | accRgb) : (hover ? 0x24FFFFFF : 0x14FFFFFF), alpha);
 		int textCol = withAlpha(active ? 0xFFFFFFFF : (hover ? 0xFFFFFFFF : 0xFFE2E8F0), alpha);
 		GlassRenderer.renderGlassPanelWithColor(g, x - 1, y - 1, w + 2, h + 2, h * 0.5f + 1.0f, border, 0.0f);
@@ -974,12 +999,23 @@ public final class MusicExpandedScreen extends Screen {
 
 	private void renderWhitePill(GuiGraphics g, int x, int y, int w, int h, String label, boolean hover, float alpha) {
 		MusicConfig cfg = MusicConfig.get();
-		MusicConfig.TargetGrad cardG = cfg.targetGrad(0);
-		MusicConfig.TargetGrad brdG = cfg.targetGrad(1);
-		int cardRgb = (cardG.enabled ? ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(0), 0.35f, cfg.gradientSpeed, true) : 0xFFFFFFFF) & 0x00FFFFFF;
-		int brdRgb = (brdG.enabled ? ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(1), 0.5f, cfg.gradientSpeed, true) : 0xFFFFFFFF) & 0x00FFFFFF;
-		int border = withAlpha(hover ? ((0x77 << 24) | brdRgb) : (((brdG.enabled ? 0x66 : 0x24) << 24) | brdRgb), alpha);
-		int baseBgAlpha = cardG.enabled ? Math.round(cardG.opacity * (hover ? 185 : 140)) : (hover ? 0x28 : 0x14);
+		ClarityThemeConfig tc = ClarityThemeConfig.get();
+		int cardRgb;
+		int brdRgb;
+		int baseBgAlpha;
+		if (tc.dynamicEngineEnabled) {
+			cardRgb = DynamicColorResolver.resolve(tc.cardSurface, 0.35f, smoothedWaves) & 0x00FFFFFF;
+			brdRgb = DynamicColorResolver.resolve(tc.cardBorder, 0.5f, smoothedWaves) & 0x00FFFFFF;
+			baseBgAlpha = Math.round(tc.cardSurface.opacity * (hover ? 185 : 140));
+		} else {
+			MusicConfig.TargetGrad cardG = cfg.targetGrad(0);
+			MusicConfig.TargetGrad brdG = cfg.targetGrad(1);
+			cardRgb = (cardG.enabled ? ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(0), 0.35f, cfg.gradientSpeed, true) : 0xFFFFFFFF) & 0x00FFFFFF;
+			brdRgb = (brdG.enabled ? ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(1), 0.5f, cfg.gradientSpeed, true) : 0xFFFFFFFF) & 0x00FFFFFF;
+			baseBgAlpha = cardG.enabled ? Math.round(cardG.opacity * (hover ? 185 : 140)) : (hover ? 0x28 : 0x14);
+		}
+		boolean customBrd = tc.dynamicEngineEnabled || cfg.targetGrad(1).enabled;
+		int border = withAlpha(hover ? ((0x88 << 24) | brdRgb) : (((customBrd ? 0x66 : 0x24) << 24) | brdRgb), alpha);
 		int bg = withAlpha((baseBgAlpha << 24) | cardRgb, alpha);
 		int textCol = withAlpha(hover ? 0xFFFFFFFF : 0xFFE2E8F0, alpha);
 		GlassRenderer.renderGlassPanelWithColor(g, x - 1, y - 1, w + 2, h + 2, h * 0.5f + 1.0f, border, 0.0f);
@@ -1099,6 +1135,12 @@ public final class MusicExpandedScreen extends Screen {
 		int py = panelTop();
 		int leftX = px + ClarityTheme.RAIL_W + 10;
 		int bodyY = py + 24;
+		if (event.button() == 0 && activeTab != TabMode.SETTINGS) {
+			MusicManager dm = MusicManager.get();
+			if (dm.provider() != null && bottomDock.mouseClicked(mx, my, px, py, panelW, PANEL_H, height, dm.currentState(), dm.provider())) {
+				return true;
+			}
+		}
 		if (event.button() == 0 && inside(mx, my, px, py, panelW, PANEL_H)) {
 			anim.spawnRipple(mx, my, 24.0f, 0x38BDF8);
 		}
@@ -1735,6 +1777,10 @@ public final class MusicExpandedScreen extends Screen {
 	public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
 		panelW = panelW(); leftW = leftW(panelW); rightW = rightW(panelW);
 		int px = (width - panelW) / 2;
+		if (bottomDock.isDragging() && MusicManager.get().provider() != null) {
+			bottomDock.mouseDragged(event.x(), MusicManager.get().currentState(), MusicManager.get().provider());
+			return true;
+		}
 		if (colorWheel.isDragging() && activeTab == TabMode.SETTINGS && settingsCat == 0) {
 			int rightX = px + panelW - rightW - 12;
 			int bodyY = panelTop() + 24;
@@ -1781,6 +1827,7 @@ public final class MusicExpandedScreen extends Screen {
 
 	@Override
 	public boolean mouseReleased(MouseButtonEvent event) {
+		bottomDock.mouseReleased();
 		if (colorWheel.mouseReleased()) {
 			MusicConfig cfg = MusicConfig.get();
 			var tg = cfg.targetGrad(cfg.colorWheelTarget);
@@ -1956,6 +2003,21 @@ public final class MusicExpandedScreen extends Screen {
 				renderWhitePill(g, ox, y + 96, ow, 16, "Teks Gradasi: " + (mCfg.gradientTextEnabled ? "ON" : "OFF"), inside(mx, my, ox, y + 96, ow, 16), openAnim);
 				renderWhitePill(g, ox, y + 116, ow, 16, "Preset: " + trimText(mCfg.gradientPreset, ow - 44), inside(mx, my, ox, y + 116, ow, 16), openAnim);
 				renderPillTab(g, ox, y + 136, ow, 16, "Acak 2-Warna", false, inside(mx, my, ox, y + 136, ow, 16), openAnim);
+				// Pure SOLID Liquid Glass Presets (RGB removed per user request)
+				ClarityThemeConfig tc = ClarityThemeConfig.get();
+				int qW = (ow - 4) / 2;
+				renderPillTab(g, ox, y + 158, qW, 15, "Frost", "liquid_glass_default".equals(tc.activePresetId),
+						inside(mx, my, ox, y + 158, qW, 15), openAnim);
+				renderPillTab(g, ox + qW + 4, y + 158, qW, 15, "Amethyst", "velvet_amethyst_glass".equals(tc.activePresetId),
+						inside(mx, my, ox + qW + 4, y + 158, qW, 15), openAnim);
+				renderPillTab(g, ox, y + 176, qW, 15, "Obsidian", "ios_obsidian_notch".equals(tc.activePresetId),
+						inside(mx, my, ox, y + 176, qW, 15), openAnim);
+				renderPillTab(g, ox + qW + 4, y + 176, qW, 15, "Emerald", "emerald_aurora_glass".equals(tc.activePresetId),
+						inside(mx, my, ox + qW + 4, y + 176, qW, 15), openAnim);
+				renderPillTab(g, ox, y + 194, qW, 15, "Sakura", "sakura_rose_quartz".equals(tc.activePresetId),
+						inside(mx, my, ox, y + 194, qW, 15), openAnim);
+				renderPillTab(g, ox + qW + 4, y + 194, qW, 15, "Sapphire", "midnight_sapphire".equals(tc.activePresetId),
+						inside(mx, my, ox + qW + 4, y + 194, qW, 15), openAnim);
 			}
 			case 1 -> { // Kaca & Font
 				drawSettingsStepper(g, ox, y + 14, ow, "Opasitas", Math.round(gCfg.opacity * 100) + "%", mx, my, titleCol, subCol);
@@ -2217,6 +2279,13 @@ public final class MusicExpandedScreen extends Screen {
 					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
 					return true;
 				}
+				int qW = (ow - 4) / 2;
+				if (inside(mx, my, ox, bodyY + 158, qW, 15)) { ClarityThemeConfig.get().applyPreset("liquid_glass_default"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox + qW + 4, bodyY + 158, qW, 15)) { ClarityThemeConfig.get().applyPreset("velvet_amethyst_glass"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox, bodyY + 176, qW, 15)) { ClarityThemeConfig.get().applyPreset("ios_obsidian_notch"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox + qW + 4, bodyY + 176, qW, 15)) { ClarityThemeConfig.get().applyPreset("emerald_aurora_glass"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox, bodyY + 194, qW, 15)) { ClarityThemeConfig.get().applyPreset("sakura_rose_quartz"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox + qW + 4, bodyY + 194, qW, 15)) { ClarityThemeConfig.get().applyPreset("midnight_sapphire"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
 			}
 			case 1 -> { // Kaca & Font
 				if (inside(mx, my, ox + ow - 58, bodyY + 14, 16, 15)) { gCfg.opacity = Math.max(0.10f, gCfg.opacity - 0.05f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
