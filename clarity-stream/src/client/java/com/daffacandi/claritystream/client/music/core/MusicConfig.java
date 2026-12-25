@@ -142,12 +142,26 @@ public final class MusicConfig {
 		return true;
 	}
 
-	// SociaBuzz MediaShare HUD
+	// SociaBuzz Alert, MediaShare, Indonesian TTS & Donation Goal Bar
 	public MediaPosition mediaPosition = MediaPosition.TOP_CENTER;
 	public float mediaScale = 1.0f;
+	public boolean mediaBadgeEnabled = true;
+	public AlertPosition alertPosition = AlertPosition.RIGHT;
+	public String alertBannerText = "NEW DONATION!";
+	public boolean ttsEnabled = true;
+	public float ttsVolume = 0.85f;
+	public String ttsTemplate = "SociaBuzz, {amount} dari {name}. Pesan: {message}.";
+	public boolean goalEnabled = true;
+	public String goalTitle = "Upgrade Device";
+	public long goalCurrent = 0L;
+	public long goalTarget = 500000L;
 
 	public enum MediaPosition {
 		TOP_CENTER, TOP_LEFT, TOP_RIGHT
+	}
+
+	public enum AlertPosition {
+		RIGHT, LEFT, CENTER
 	}
 
 	public String currentChatTarget() {
@@ -327,6 +341,21 @@ public final class MusicConfig {
 			mediaPosition = MediaPosition.TOP_CENTER;
 		}
 		mediaScale = Math.max(0.6f, Math.min(1.6f, mediaScale));
+		if (alertPosition == null) {
+			alertPosition = AlertPosition.RIGHT;
+		}
+		if (alertBannerText == null || alertBannerText.isBlank()) {
+			alertBannerText = "NEW DONATION!";
+		}
+		ttsVolume = Math.max(0.0f, Math.min(1.0f, ttsVolume));
+		if (ttsTemplate == null || ttsTemplate.isBlank()) {
+			ttsTemplate = "SociaBuzz, {amount} dari {name}. Pesan: {message}.";
+		}
+		if (goalTitle == null || goalTitle.isBlank()) {
+			goalTitle = "Upgrade Device";
+		}
+		goalCurrent = Math.max(0L, goalCurrent);
+		goalTarget = Math.max(1000L, goalTarget);
 		if (musicFolder == null || musicFolder.isBlank()) {
 			musicFolder = "clarity-music";
 		}

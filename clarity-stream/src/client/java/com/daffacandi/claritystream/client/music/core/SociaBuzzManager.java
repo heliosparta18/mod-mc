@@ -93,6 +93,9 @@ public final class SociaBuzzManager implements AutoCloseable {
 	private volatile boolean hudEnabled = true;
 	private volatile boolean mediaShareEnabled = true;
 	private volatile boolean mediaPlaying = false;
+	private volatile boolean queuePaused = false;
+	private volatile long mediaStartedAtMs = 0L;
+	private volatile long mediaDurationMs = 30000L;
 	private volatile String activeMediaTitle = "";
 	private volatile String statusText = "Stopped";
 
@@ -103,7 +106,28 @@ public final class SociaBuzzManager implements AutoCloseable {
 		return INSTANCE;
 	}
 
-	public record DonationAlert(String supporter, String amountText, String message, long timestampMs) {
+	public record DonationAlert(String supporter, String amountText, String message, long timestampMs, long amountRaw, String mediaUrl) {
+		public DonationAlert(String supporter, String amountText, String message, long timestampMs) {
+			this(supporter, amountText, message, timestampMs, 0L, "");
+		}
+	}
+
+	public boolean isQueuePaused() {
+		return queuePaused;
+	}
+
+	public void toggleQueuePaused() {
+		queuePaused = !queuePaused;
+	}
+
+	public float mediaProgress() {
+		if (!mediaPlaying || mediaStartedAtMs <= 0L || mediaDurationMs <= 0L) return 0.0f;
+		long elapsed = Math.max(0L, System.currentTimeMillis() - mediaStartedAtMs);
+		return Math.min(1.0f, (float) elapsed / (float) mediaDurationMs);
+	}
+
+	public boolean isTtsSpeaking() {
+		return com.daffacandi.claritystream.client.music.audio.DonationTtsEngine.get().isSpeaking();
 	}
 
 	public boolean isListening() {
@@ -313,15 +337,26 @@ public final class SociaBuzzManager implements AutoCloseable {
 	}
 
 	public void triggerTestAlert() {
-		pushDonation("ViewerTest", "Rp 25.000", "Semangat live streaming-nya!");
+		pushDonation("ViewerTest", "Rp 25.000", "Semangat live streaming-nya!", 25000L, "", true, null);
 	}
 
 	public void triggerTestMediaShare() {
-		pushDonation("MediaTester", "IDR 50.000", "Sukses selalu ya!");
 		activeMediaTitle = "Alan Walker - Force";
-		if (mediaShareEnabled) {
-			playMediaShare("https://www.youtube.com/watch?v=lqYQXIt4SpA");
+		String testUrl = "https://www.youtube.com/watch?v=lqYQXIt4SpA";
+		pushDonation("MediaTester", "IDR 50.000", "Sukses selalu ya!", 50000L, testUrl, true, null);
+		if (mediaShareEnabled && !queuePaused) {
+			playMediaShare(testUrl);
 		}
+	}
+
+	public void replayDonation(DonationAlert item) {
+		if (item == null) return;
+		boolean hasMedia = item.mediaUrl() != null && !item.mediaUrl().isBlank();
+		pushDonation(item.supporter(), item.amountText(), item.message(), item.amountRaw(), item.mediaUrl(), false,
+				(hasMedia && mediaShareEnabled && !queuePaused) ? () -> {
+					activeMediaTitle = "MediaShare Replay";
+					playMediaShare(item.mediaUrl());
+				} : null);
 	}
 
 	private void handleWebhook(HttpExchange exchange) throws IOException {
@@ -350,11 +385,13 @@ public final class SociaBuzzManager implements AutoCloseable {
 						mediaUrl = m.group(1);
 					}
 				}
-				pushDonation(supporter, formattedAmt, message);
-				if (mediaShareEnabled && !mediaUrl.isEmpty()) {
+				final String finalMediaUrl = mediaUrl;
+				final boolean shouldPlayMedia = mediaShareEnabled && !queuePaused && !finalMediaUrl.isEmpty();
+				if (shouldPlayMedia) {
 					activeMediaTitle = optStr(obj, "media_title", "YouTube MediaShare");
-					playMediaShare(mediaUrl);
 				}
+				pushDonation(supporter, formattedAmt, message, amountRaw, finalMediaUrl, true,
+						shouldPlayMedia ? () -> playMediaShare(finalMediaUrl) : null);
 			}
 			sendResponse(exchange, 200, "{\"ok\":true}");
 		} catch (Throwable t) {
@@ -362,8 +399,10 @@ public final class SociaBuzzManager implements AutoCloseable {
 		}
 	}
 
-	private void pushDonation(String supporter, String amountText, String message) {
-		DonationAlert alert = new DonationAlert(supporter, amountText, message, System.currentTimeMillis());
+	private void pushDonation(String supporter, String amountText, String message, long amountRaw,
+							  String mediaUrl, boolean countForGoal, @Nullable Runnable afterTts) {
+		DonationAlert alert = new DonationAlert(supporter, amountText, message, System.currentTimeMillis(),
+				Math.max(0L, amountRaw), mediaUrl == null ? "" : mediaUrl);
 		activeAlertRef.set(alert);
 		synchronized (history) {
 			if (history.size() >= MAX_HISTORY) {
@@ -372,6 +411,13 @@ public final class SociaBuzzManager implements AutoCloseable {
 			history.addLast(alert);
 			historyRef.set(List.copyOf(history));
 		}
+		if (countForGoal && amountRaw > 0L) {
+			MusicConfig cfg = MusicConfig.get();
+			cfg.goalCurrent = Math.max(0L, cfg.goalCurrent + amountRaw);
+			cfg.save();
+		}
+		com.daffacandi.claritystream.client.music.audio.DonationTtsEngine.get()
+				.playDonation(supporter, amountText, message, afterTts);
 	}
 
 	private static void sendResponse(HttpExchange exchange, int code, String body) throws IOException {
@@ -396,6 +442,8 @@ public final class SociaBuzzManager implements AutoCloseable {
 			String ffmpeg = findTool("ffmpeg.exe", "ffmpeg");
 			mediaStop.set(false);
 			mediaPlaying = true;
+			mediaStartedAtMs = System.currentTimeMillis();
+			mediaDurationMs = 30000L;
 			SourceDataLine line = null;
 			Process ff = null;
 			try {
@@ -567,6 +615,7 @@ public final class SociaBuzzManager implements AutoCloseable {
 	@Override
 	public void close() {
 		skipMediaShare();
+		com.daffacandi.claritystream.client.music.audio.DonationTtsEngine.get().close();
 		mediaExecutor.shutdownNow();
 		videoExecutor.shutdownNow();
 		stopServer();

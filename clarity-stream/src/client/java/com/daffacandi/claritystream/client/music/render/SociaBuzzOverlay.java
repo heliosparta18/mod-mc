@@ -6,22 +6,40 @@ import com.daffacandi.claritystream.client.music.core.MusicConfig;
 import com.daffacandi.claritystream.client.music.core.MusicManager;
 import com.daffacandi.claritystream.client.music.core.SociaBuzzManager;
 import com.daffacandi.claritystream.client.render.GlassAnimator;
+import com.daffacandi.claritystream.client.render.GlassRenderer;
 import com.mojang.blaze3d.platform.NativeImage;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.DeltaTracker;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.phys.HitResult;
 import org.jetbrains.annotations.Nullable;
 
+import java.text.NumberFormat;
+import java.util.Locale;
+
 /**
- * Renders the Liquid Glass SociaBuzz donation alert toast and live Media Share video player.
+ * Renders 3 independent SociaBuzz HUD widgets (completely decoupled from Music Dynamic Island):
+ * 1. Alert Card (RIGHT / LEFT / CENTER, gradient banner, word-wrapped message, no duplication)
+ * 2. MediaShare 16:9 Player (WTHIT/Jade collision guard, progress bar, single info block under video)
+ * 3. Donation Goal Bar (Bottom-Right near hotbar, count-up animation, gradient fill)
+ * Plus optional mini "MEDIA SHARE: ON" badge.
  */
 public final class SociaBuzzOverlay {
 	private static final Identifier VIDEO_TEX_ID = ClarityStreamMod.id("music/mediashare_video");
+	private static final boolean TOOLTIP_MOD_LOADED = FabricLoader.getInstance().isModLoaded("wthit")
+			|| FabricLoader.getInstance().isModLoaded("jade")
+			|| FabricLoader.getInstance().isModLoaded("waila");
+	private static final NumberFormat ID_NUM = NumberFormat.getIntegerInstance(Locale.GERMANY);
 
-	private static float animatedAlpha = 0.0f;
+	private static float alertAlpha = 0.0f;
+	private static float mediaAlpha = 0.0f;
+	private static float goalAlpha = 0.0f;
+	private static float displayGoal = 0.0f;
 	@Nullable
 	private static NativeImage videoImage;
 	@Nullable
@@ -32,89 +50,182 @@ public final class SociaBuzzOverlay {
 	}
 
 	public static void render(GuiGraphics g, DeltaTracker deltaTracker) {
-		SociaBuzzManager sb = SociaBuzzManager.get();
-		if (!sb.isHudEnabled()) {
-			animatedAlpha = 0.0f;
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.options.hideGui) {
+			alertAlpha = 0.0f;
+			mediaAlpha = 0.0f;
+			goalAlpha = 0.0f;
 			return;
 		}
-		Minecraft mc = Minecraft.getInstance();
-		SociaBuzzManager.DonationAlert alert = sb.activeAlert();
+		SociaBuzzManager sb = SociaBuzzManager.get();
+		MusicConfig mCfg = MusicConfig.get();
+		GlassConfig glassCfg = GlassConfig.get();
+		MusicGlassRenderer renderer = MusicManager.get().renderer();
+		Font font = mc.font;
+		ClarityGradientTheme.GradientPreset grad = ClarityGradientTheme.byName(mCfg.gradientPreset);
+
+		int screenW = g.guiWidth();
+		int screenH = g.guiHeight();
+		boolean tooltipLikelyActive = TOOLTIP_MOD_LOADED && mc.hitResult != null && mc.hitResult.getType() != HitResult.Type.MISS;
+
+		// Optional mini status badge (top-left, compact)
+		if (mCfg.mediaBadgeEnabled && sb.isMediaShareEnabled() && !mc.gui.getDebugOverlay().showDebugScreen()) {
+			String badge = sb.isQueuePaused() ? "MEDIA SHARE: PAUSED" : "MEDIA SHARE: ON";
+			int bw = font.width(badge) + 12;
+			int col = sb.isQueuePaused() ? 0xFFFACC15 : 0xFF4ADE80;
+			GlassRenderer.renderGlassPanelWithColor(g, 8, 8, bw, 14, 7.0f, 0xB80B0E14, 0.2f);
+			g.fill(12, 13, 15, 16, col);
+			g.drawString(font, badge, 18, 11, 0xFFF8FAFC, false);
+		}
+
+		// Poll video frame when MediaShare is running
 		boolean mediaActive = sb.isMediaPlaying();
 		if (!mediaActive) {
 			hasFrame = false;
-		}
-
-		float target = ((alert != null || mediaActive) && !mc.options.hideGui) ? 1.0f : 0.0f;
-		animatedAlpha = GlassAnimator.step(animatedAlpha, target, 10.0f);
-		if (animatedAlpha <= 0.01f) {
-			return;
-		}
-
-		byte[] frame = sb.pollVideoFrame();
-		if (frame != null) {
-			uploadVideoFrame(mc, frame);
-			hasFrame = true;
-		}
-
-		Font font = mc.font;
-		GlassConfig glassCfg = GlassConfig.get();
-		MusicGlassRenderer renderer = MusicManager.get().renderer();
-		MusicConfig mCfg = MusicConfig.get();
-		int alertY = mCfg.showLyrics ? 36 : 12;
-		int alertH = 0;
-
-		if (alert != null) {
-			String title = alert.amountText() + " dari " + alert.supporter();
-			String msg = alert.message();
-			int maxW = Math.min(280, g.guiWidth() - 32);
-			title = trim(font, title, maxW - 20);
-			msg = trim(font, msg, maxW - 20);
-
-			int boxW = Math.max(150, Math.min(maxW, Math.max(font.width(title), font.width(msg)) + 26));
-			alertH = msg.isEmpty() ? 24 : 36;
-			int px = (g.guiWidth() - boxW) / 2;
-
-			renderer.renderPanel(g, px, alertY, boxW, alertH, animatedAlpha * 0.95f, 10.0f, glassCfg);
-			g.drawString(font, title, px + (boxW - font.width(title)) / 2, alertY + 7, withAlpha(0xFF4ADE80, animatedAlpha), true);
-			if (!msg.isEmpty()) {
-				g.drawString(font, msg, px + (boxW - font.width(msg)) / 2, alertY + 20, withAlpha(0xFFF8FAFC, animatedAlpha), false);
+		} else {
+			byte[] frame = sb.pollVideoFrame();
+			if (frame != null) {
+				uploadVideoFrame(mc, frame);
+				hasFrame = true;
 			}
 		}
 
-		if (mediaActive && hasFrame) {
-			int vw = Math.round(SociaBuzzManager.VIDEO_W * mCfg.mediaScale);
-			int vh = Math.round(SociaBuzzManager.VIDEO_H * mCfg.mediaScale);
-			int boxW = vw + 14;
-			String header = alert != null ? (alert.amountText() + " dari " + alert.supporter()) : "MediaShare Live";
-			String msg = alert != null ? alert.message() : "";
-			String videoTitle = sb.activeMediaTitle();
+		SociaBuzzManager.DonationAlert alert = sb.activeAlert();
+		boolean showMediaCard = sb.isHudEnabled() && mediaActive && hasFrame;
+		// Avoid duplicate text: when MediaShare card is visible, donation info renders ONCE under the video
+		boolean showAlertCard = sb.isHudEnabled() && alert != null && !showMediaCard;
 
-			int textH = 14 + (msg.isEmpty() ? 0 : 11) + (videoTitle.isEmpty() ? 0 : 11);
-			int boxH = vh + 12 + textH;
-			int mediaY = alert != null ? alertY + alertH + 6 : alertY;
-			int px = switch (mCfg.mediaPosition) {
-				case TOP_LEFT -> 12;
-				case TOP_RIGHT -> Math.max(12, g.guiWidth() - boxW - 12);
-				case TOP_CENTER -> (g.guiWidth() - boxW) / 2;
-			};
+		alertAlpha = GlassAnimator.step(alertAlpha, showAlertCard ? 1.0f : 0.0f, 12.0f);
+		mediaAlpha = GlassAnimator.step(mediaAlpha, showMediaCard ? 1.0f : 0.0f, 12.0f);
+		goalAlpha = GlassAnimator.step(goalAlpha, mCfg.goalEnabled ? 1.0f : 0.0f, 10.0f);
 
-			renderer.renderPanel(g, px, mediaY, boxW, boxH, animatedAlpha * 0.95f, 12.0f, glassCfg);
-			renderer.renderRoundedTexture(g, VIDEO_TEX_ID, px + 7, mediaY + 6, vw, vh, 8.0f, animatedAlpha);
+		if (alertAlpha > 0.02f && alert != null) {
+			renderAlertCard(g, font, renderer, glassCfg, mCfg, grad, alert, screenW, screenH, tooltipLikelyActive);
+		}
 
-			int ty = mediaY + vh + 11;
-			String hTrim = trim(font, header, boxW - 16);
-			g.drawString(font, hTrim, px + (boxW - font.width(hTrim)) / 2, ty, withAlpha(0xFFFACC15, animatedAlpha), true);
+		if (mediaAlpha > 0.02f && hasFrame) {
+			renderMediaShareCard(g, font, renderer, glassCfg, mCfg, grad, sb, alert, screenW, tooltipLikelyActive);
+		}
+
+		if (goalAlpha > 0.02f) {
+			renderGoalBar(g, font, renderer, glassCfg, mCfg, grad, screenW, screenH);
+		}
+	}
+
+	private static void renderAlertCard(GuiGraphics g, Font font, MusicGlassRenderer renderer, GlassConfig glassCfg,
+										MusicConfig mCfg, ClarityGradientTheme.GradientPreset grad,
+										SociaBuzzManager.DonationAlert alert, int screenW, int screenH,
+										boolean tooltipLikelyActive) {
+		int maxW = Math.min(200, Math.max(130, screenW / 3));
+		String banner = (mCfg.alertBannerText == null || mCfg.alertBannerText.isBlank()) ? "NEW DONATION!" : mCfg.alertBannerText;
+		String amountLine = alert.amountText() + " dari " + alert.supporter();
+		amountLine = trim(font, amountLine, maxW - 16);
+
+		var msgLines = (alert.message() == null || alert.message().isBlank())
+				? java.util.List.<net.minecraft.util.FormattedCharSequence>of()
+				: font.split(Component.literal(alert.message()), maxW - 18);
+		int lineCount = Math.min(3, msgLines.size());
+
+		int boxW = Math.max(146, Math.min(maxW, Math.max(font.width(banner) + 22, font.width(amountLine) + 22)));
+		int boxH = 34 + (lineCount * 10) + (lineCount > 0 ? 4 : 0);
+
+		int px = switch (mCfg.alertPosition) {
+			case LEFT -> 12;
+			case CENTER -> (screenW - boxW) / 2;
+			case RIGHT -> Math.max(12, screenW - boxW - 12);
+		};
+		int py = mCfg.alertPosition == MusicConfig.AlertPosition.CENTER
+				? (tooltipLikelyActive ? 48 : 34)
+				: Math.max(46, (screenH - boxH) / 2 - 16);
+
+		renderer.renderPanel(g, px, py, boxW, boxH, alertAlpha * 0.94f, 10.0f, glassCfg);
+		// Gradient accent banner strip on top
+		GradientRenderer.fillHorizontalGradient(g, px + 6, py + 5, boxW - 12, 12, grad, mCfg.gradientSpeed, alertAlpha * 0.9f);
+		g.drawString(font, banner, px + (boxW - font.width(banner)) / 2, py + 7, withAlpha(0xFFFFFFFF, alertAlpha), true);
+		g.drawString(font, amountLine, px + (boxW - font.width(amountLine)) / 2, py + 21, withAlpha(0xFF4ADE80, alertAlpha), true);
+		for (int i = 0; i < lineCount; i++) {
+			int lw = font.width(msgLines.get(i));
+			g.drawString(font, msgLines.get(i), px + (boxW - lw) / 2, py + 33 + i * 10, withAlpha(0xFFF8FAFC, alertAlpha), true);
+		}
+	}
+
+	private static void renderMediaShareCard(GuiGraphics g, Font font, MusicGlassRenderer renderer, GlassConfig glassCfg,
+											 MusicConfig mCfg, ClarityGradientTheme.GradientPreset grad,
+											 SociaBuzzManager sb, @Nullable SociaBuzzManager.DonationAlert alert,
+											 int screenW, boolean tooltipLikelyActive) {
+		int vw = Math.round(SociaBuzzManager.VIDEO_W * mCfg.mediaScale);
+		int vh = Math.round(SociaBuzzManager.VIDEO_H * mCfg.mediaScale);
+		int boxW = vw + 14;
+		String header = alert != null ? (alert.amountText() + " dari " + alert.supporter()) : "MediaShare Live";
+		String msg = alert != null ? alert.message() : "";
+		String videoTitle = sb.activeMediaTitle();
+
+		int textH = 14 + (msg.isEmpty() ? 0 : 11) + (videoTitle.isEmpty() ? 0 : 11);
+		int boxH = vh + 14 + textH;
+		int px = switch (mCfg.mediaPosition) {
+			case TOP_LEFT -> 12;
+			case TOP_RIGHT -> Math.max(12, screenW - boxW - 12);
+			case TOP_CENTER -> (screenW - boxW) / 2;
+		};
+		int mediaY = (mCfg.mediaPosition == MusicConfig.MediaPosition.TOP_CENTER)
+				? (tooltipLikelyActive ? 50 : 38)
+				: 26;
+
+		renderer.renderPanel(g, px, mediaY, boxW, boxH, mediaAlpha * 0.95f, 12.0f, glassCfg);
+		renderer.renderRoundedTexture(g, VIDEO_TEX_ID, px + 7, mediaY + 6, vw, vh, 8.0f, mediaAlpha);
+
+		// Thin video progress bar right under the 16:9 frame
+		int barY = mediaY + vh + 7;
+		g.fill(px + 7, barY, px + 7 + vw, barY + 2, withAlpha(0x55FFFFFF, mediaAlpha));
+		int fillW = Math.round(vw * sb.mediaProgress());
+		if (fillW > 0) {
+			GradientRenderer.fillHorizontalGradient(g, px + 7, barY, fillW, 2, grad, mCfg.gradientSpeed, mediaAlpha);
+		}
+
+		// Single clean info block (NEVER duplicated in Dynamic Island or Alert Card)
+		int ty = barY + 5;
+		String hTrim = trim(font, header, boxW - 16);
+		g.drawString(font, hTrim, px + (boxW - font.width(hTrim)) / 2, ty, withAlpha(0xFFFACC15, mediaAlpha), true);
+		ty += 11;
+		if (!msg.isEmpty()) {
+			String mTrim = trim(font, msg, boxW - 16);
+			g.drawString(font, mTrim, px + (boxW - font.width(mTrim)) / 2, ty, withAlpha(0xFFF8FAFC, mediaAlpha), true);
 			ty += 11;
-			if (!msg.isEmpty()) {
-				String mTrim = trim(font, msg, boxW - 16);
-				g.drawString(font, mTrim, px + (boxW - font.width(mTrim)) / 2, ty, withAlpha(0xFFF8FAFC, animatedAlpha), false);
-				ty += 11;
-			}
-			if (!videoTitle.isEmpty()) {
-				String vTrim = trim(font, videoTitle, boxW - 16);
-				g.drawString(font, vTrim, px + 8, ty, withAlpha(0xFF94A3B8, animatedAlpha), false);
-			}
 		}
+		if (!videoTitle.isEmpty()) {
+			String vTrim = trim(font, videoTitle, boxW - 16);
+			g.drawString(font, vTrim, px + 8, ty, withAlpha(0xFF94A3B8, mediaAlpha), false);
+		}
+	}
+
+	private static void renderGoalBar(GuiGraphics g, Font font, MusicGlassRenderer renderer, GlassConfig glassCfg,
+									  MusicConfig mCfg, ClarityGradientTheme.GradientPreset grad,
+									  int screenW, int screenH) {
+		displayGoal = GlassAnimator.step(displayGoal, (float) mCfg.goalCurrent, 8.0f);
+		long target = Math.max(1000L, mCfg.goalTarget);
+		float pct = Math.max(0.0f, Math.min(1.0f, displayGoal / (float) target));
+		String pctStr = String.format(Locale.ROOT, "%.1f%%", pct * 100.0f);
+		String numLine = ID_NUM.format(Math.round(displayGoal)) + " / " + ID_NUM.format(target) + " (" + pctStr + ")";
+
+		int barW = 148;
+		int boxH = 30;
+		int px = Math.max(10, screenW - barW - 10);
+		int py = Math.max(10, screenH - boxH - 8);
+
+		renderer.renderPanel(g, px, py, barW, boxH, goalAlpha * 0.88f, 8.0f, glassCfg);
+		String title = trim(font, mCfg.goalTitle, barW - 12);
+		g.drawString(font, title, px + (barW - font.width(title)) / 2, py + 4, withAlpha(0xFFF8FAFC, goalAlpha), true);
+
+		int trackX = px + 6;
+		int trackY = py + 15;
+		int trackW = barW - 12;
+		g.fill(trackX, trackY, trackX + trackW, trackY + 9, withAlpha(0x55000000, goalAlpha));
+		int fillW = Math.round(trackW * pct);
+		if (fillW > 0) {
+			GradientRenderer.fillHorizontalGradient(g, trackX, trackY, fillW, 9, grad, mCfg.gradientSpeed, goalAlpha * 0.95f);
+		}
+		String numTrim = trim(font, numLine, trackW - 4);
+		g.drawString(font, numTrim, trackX + (trackW - font.width(numTrim)) / 2, trackY + 1, withAlpha(0xFFFFFFFF, goalAlpha), true);
 	}
 
 	private static void uploadVideoFrame(Minecraft mc, byte[] rgba) {

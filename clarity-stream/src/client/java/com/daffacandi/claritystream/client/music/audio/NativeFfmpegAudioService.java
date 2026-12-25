@@ -351,10 +351,10 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 		boolean duckTarget = false;
 		if (cfg.autoDucking) {
 			var sb = com.daffacandi.claritystream.client.music.core.SociaBuzzManager.get();
-			duckTarget = sb.activeAlert() != null || !sb.activeMediaTitle().isEmpty();
+			duckTarget = sb.activeAlert() != null || sb.isMediaPlaying() || sb.isTtsSpeaking();
 		}
-		float targetDuck = duckTarget ? 0.25f : 1.0f;
-		duckFactor += (targetDuck - duckFactor) * 0.15f;
+		float targetDuck = duckTarget ? 0.20f : 1.0f;
+		duckFactor += (targetDuck - duckFactor) * (duckTarget ? 0.22f : 0.06f);
 
 		float preamp = (float) Math.pow(10.0, cfg.preampDb / 20.0) * duckFactor;
 		float leftGain = (cfg.balance > 0.0f ? (1.0f - cfg.balance) : 1.0f) * preamp;

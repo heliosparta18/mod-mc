@@ -816,26 +816,54 @@ public final class MusicExpandedScreen extends Screen {
 
 	private void renderSociaBuzzLeftPanel(GuiGraphics g, int x, int y, int mx, int my, int titleCol, int subCol) {
 		SociaBuzzManager sb = SociaBuzzManager.get();
+		MusicConfig mCfg = MusicConfig.get();
+		int statusCol = sb.isListening() ? 0xFF4ADE80 : 0xFFF87171;
 		g.drawString(font, "SOCIABUZZ WEBHOOK", x + 2, y + 1, subCol, false);
-		g.drawString(font, trimText(sb.webhookUrl(), leftW - 4), x + 2, y + 16, titleCol, false);
-		g.drawString(font, "Status: " + sb.status(), x + 2, y + 28, subCol, false);
+		String stLabel = sb.isListening() ? "● Running :21214" : "● Stopped";
+		g.drawString(font, stLabel, x + leftW - font.width(stLabel) - 2, y + 1, statusCol, false);
 
-		int halfW = (leftW - 6) / 2;
-		String srvLabel = sb.isListening() ? "Stop Webhook" : "Start Webhook";
-		renderWhitePill(g, x, y + 46, halfW, 18, srvLabel, inside(mx, my, x, y + 46, halfW, 18), openAnim);
-		String copyLabel = System.currentTimeMillis() < copiedUntilMs ? "Copied!" : "Copy URL";
-		renderWhitePill(g, x + halfW + 6, y + 46, halfW, 18, copyLabel, inside(mx, my, x + halfW + 6, y + 46, halfW, 18), openAnim);
+		int halfW = (leftW - 4) / 2;
+		int thirdW = (leftW - 8) / 3;
+		// Row 1: Start/Stop | Copy URL
+		renderWhitePill(g, x, y + 14, halfW, 16, sb.isListening() ? "Stop Webhook" : "Start Webhook",
+				inside(mx, my, x, y + 14, halfW, 16), openAnim);
+		renderWhitePill(g, x + halfW + 4, y + 14, halfW, 16,
+				System.currentTimeMillis() < copiedUntilMs ? "Copied!" : "Copy URL",
+				inside(mx, my, x + halfW + 4, y + 14, halfW, 16), openAnim);
 
-		renderPillTab(g, x, y + 70, halfW, 17, "Test Alert", false, inside(mx, my, x, y + 70, halfW, 17), openAnim);
-		renderPillTab(g, x + halfW + 6, y + 70, halfW, 17, sb.isHudEnabled() ? "Alert: ON" : "Alert: OFF",
-				sb.isHudEnabled(), inside(mx, my, x + halfW + 6, y + 70, halfW, 17), openAnim);
+		// Row 2: Test Alert (+TTS) | Test MediaShare (+TTS)
+		renderPillTab(g, x, y + 34, halfW, 16, "Test Alert +TTS", false,
+				inside(mx, my, x, y + 34, halfW, 16), openAnim);
+		renderPillTab(g, x + halfW + 4, y + 34, halfW, 16, "Test MS +TTS", sb.isMediaPlaying(),
+				inside(mx, my, x + halfW + 4, y + 34, halfW, 16), openAnim);
 
-		renderPillTab(g, x, y + 92, halfW, 17, sb.isMediaShareEnabled() ? "MediaShare:ON" : "MediaShare:OFF",
-				sb.isMediaShareEnabled(), inside(mx, my, x, y + 92, halfW, 17), openAnim);
-		renderPillTab(g, x + halfW + 6, y + 92, halfW, 17, sb.isMediaPlaying() ? "Skip Media" : "Media Idle",
-				sb.isMediaPlaying(), inside(mx, my, x + halfW + 6, y + 92, halfW, 17), openAnim);
+		// Row 3: Skip MS | Pause Queue
+		renderPillTab(g, x, y + 54, halfW, 16, sb.isMediaPlaying() ? "Skip MediaShare" : "Media Idle",
+				sb.isMediaPlaying(), inside(mx, my, x, y + 54, halfW, 16), openAnim);
+		renderPillTab(g, x + halfW + 4, y + 54, halfW, 16, sb.isQueuePaused() ? "Resume Queue" : "Pause Queue",
+				sb.isQueuePaused(), inside(mx, my, x + halfW + 4, y + 54, halfW, 16), openAnim);
 
-		renderWhitePill(g, x, y + 113, leftW, 16, "Test MediaShare", inside(mx, my, x, y + 113, leftW, 16), openAnim);
+		// Row 4: Quick toggles Alert | MS | TTS ID
+		renderPillTab(g, x, y + 74, thirdW, 15, "Alert:" + (sb.isHudEnabled() ? "ON" : "OFF"),
+				sb.isHudEnabled(), inside(mx, my, x, y + 74, thirdW, 15), openAnim);
+		renderPillTab(g, x + thirdW + 4, y + 74, thirdW, 15, "MS:" + (sb.isMediaShareEnabled() ? "ON" : "OFF"),
+				sb.isMediaShareEnabled(), inside(mx, my, x + thirdW + 4, y + 74, thirdW, 15), openAnim);
+		renderPillTab(g, x + (thirdW + 4) * 2, y + 74, thirdW, 15, "TTS:" + (mCfg.ttsEnabled ? "ON" : "OFF"),
+				mCfg.ttsEnabled, inside(mx, my, x + (thirdW + 4) * 2, y + 74, thirdW, 15), openAnim);
+
+		// Row 5: Goal Bar | Badge MS | Reset Goal
+		renderPillTab(g, x, y + 93, thirdW, 15, "Goal:" + (mCfg.goalEnabled ? "ON" : "OFF"),
+				mCfg.goalEnabled, inside(mx, my, x, y + 93, thirdW, 15), openAnim);
+		renderPillTab(g, x + thirdW + 4, y + 93, thirdW, 15, "Bdg:" + (mCfg.mediaBadgeEnabled ? "ON" : "OFF"),
+				mCfg.mediaBadgeEnabled, inside(mx, my, x + thirdW + 4, y + 93, thirdW, 15), openAnim);
+		renderWhitePill(g, x + (thirdW + 4) * 2, y + 93, thirdW, 15, "Reset Goal",
+				inside(mx, my, x + (thirdW + 4) * 2, y + 93, thirdW, 15), openAnim);
+
+		// Row 6: Alert pos | MediaShare pos
+		renderWhitePill(g, x, y + 112, halfW, 15, "Alert: " + mCfg.alertPosition.name(),
+				inside(mx, my, x, y + 112, halfW, 15), openAnim);
+		renderWhitePill(g, x + halfW + 4, y + 112, halfW, 15, "MS: " + mCfg.mediaPosition.name().replace("TOP_", ""),
+				inside(mx, my, x + halfW + 4, y + 112, halfW, 15), openAnim);
 	}
 
 	private void renderSociaBuzzRightPanel(GuiGraphics g, int x, int y, int titleCol, int subCol) {
@@ -845,17 +873,20 @@ public final class MusicExpandedScreen extends Screen {
 		List<SociaBuzzManager.DonationAlert> list = SociaBuzzManager.get().history();
 		if (list.isEmpty()) {
 			g.drawString(font, "Belum ada donasi.", ix, y + 30, titleCol, false);
-			g.drawString(font, "Klik 'Test Alert'", ix, y + 44, subCol, false);
+			g.drawString(font, "Klik 'Test Alert +TTS'", ix, y + 44, subCol, false);
 			g.drawString(font, "untuk cek tampilan.", ix, y + 56, subCol, false);
 			return;
 		}
 		int count = Math.min(8, list.size());
 		int start = list.size() - count;
-		g.enableScissor(x, y + 22, x + rightW, y + 165);
+		g.enableScissor(x, y + 22, x + rightW, y + 178);
 		for (int i = 0; i < count; i++) {
 			SociaBuzzManager.DonationAlert d = list.get(start + i);
-			String line = d.supporter() + " (" + d.amountText() + ")";
-			g.drawString(font, trimText(line, innerW), ix, y + 26 + i * 16, titleCol, false);
+			int ry = y + 26 + i * 18;
+			boolean hasVideo = d.mediaUrl() != null && !d.mediaUrl().isBlank();
+			String line = (hasVideo ? "▶ " : "") + d.supporter() + " " + d.amountText();
+			g.drawString(font, trimText(line, innerW - 18), ix, ry + 2, titleCol, false);
+			g.drawString(font, "↻", ix + innerW - 11, ry + 2, ClarityTheme.ACCENT, false);
 		}
 		g.disableScissor();
 	}
@@ -1111,43 +1142,107 @@ public final class MusicExpandedScreen extends Screen {
 
 		if (activeTab == TabMode.SOCIABUZZ) {
 			SociaBuzzManager sb = SociaBuzzManager.get();
-			int halfW = (leftW - 6) / 2;
-			if (inside(mx, my, leftX, bodyY + 46, halfW, 18)) {
-				if (sb.isListening()) {
-					sb.stopServer();
-				} else {
-					sb.startServer();
-				}
+			MusicConfig mCfg = MusicConfig.get();
+			int halfW = (leftW - 4) / 2;
+			int thirdW = (leftW - 8) / 3;
+			if (inside(mx, my, leftX, bodyY + 14, halfW, 16)) {
+				if (sb.isListening()) sb.stopServer(); else sb.startServer();
+				BubbleSfxEngine.get().play(sb.isListening() ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
 				return true;
 			}
-			if (inside(mx, my, leftX + halfW + 6, bodyY + 46, halfW, 18)) {
+			if (inside(mx, my, leftX + halfW + 4, bodyY + 14, halfW, 16)) {
 				if (minecraft != null) {
 					minecraft.keyboardHandler.setClipboard(sb.webhookUrl());
 					copiedUntilMs = System.currentTimeMillis() + 2000L;
 				}
+				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
 				return true;
 			}
-			if (inside(mx, my, leftX, bodyY + 70, halfW, 17)) {
+			if (inside(mx, my, leftX, bodyY + 34, halfW, 16)) {
+				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
 				sb.triggerTestAlert();
+				onClose();
 				return true;
 			}
-			if (inside(mx, my, leftX + halfW + 6, bodyY + 70, halfW, 17)) {
-				sb.toggleHud();
-				return true;
-			}
-			if (inside(mx, my, leftX, bodyY + 92, halfW, 17)) {
-				sb.toggleMediaShare();
-				return true;
-			}
-			if (inside(mx, my, leftX + halfW + 6, bodyY + 92, halfW, 17)) {
-				sb.skipMediaShare();
-				return true;
-			}
-			if (inside(mx, my, leftX, bodyY + 113, leftW, 16)) {
+			if (inside(mx, my, leftX + halfW + 4, bodyY + 34, halfW, 16)) {
 				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
 				sb.triggerTestMediaShare();
-				onClose(); // Close GUI so the MediaShare overlay is immediately visible
+				onClose();
 				return true;
+			}
+			if (inside(mx, my, leftX, bodyY + 54, halfW, 16)) {
+				sb.skipMediaShare();
+				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+				return true;
+			}
+			if (inside(mx, my, leftX + halfW + 4, bodyY + 54, halfW, 16)) {
+				sb.toggleQueuePaused();
+				BubbleSfxEngine.get().play(sb.isQueuePaused() ? BubbleSfxEngine.SoundType.TOGGLE_OFF : BubbleSfxEngine.SoundType.TOGGLE_ON);
+				return true;
+			}
+			if (inside(mx, my, leftX, bodyY + 74, thirdW, 15)) {
+				sb.toggleHud();
+				BubbleSfxEngine.get().play(sb.isHudEnabled() ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
+				return true;
+			}
+			if (inside(mx, my, leftX + thirdW + 4, bodyY + 74, thirdW, 15)) {
+				sb.toggleMediaShare();
+				BubbleSfxEngine.get().play(sb.isMediaShareEnabled() ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
+				return true;
+			}
+			if (inside(mx, my, leftX + (thirdW + 4) * 2, bodyY + 74, thirdW, 15)) {
+				mCfg.ttsEnabled = !mCfg.ttsEnabled;
+				mCfg.save();
+				BubbleSfxEngine.get().play(mCfg.ttsEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
+				return true;
+			}
+			if (inside(mx, my, leftX, bodyY + 93, thirdW, 15)) {
+				mCfg.goalEnabled = !mCfg.goalEnabled;
+				mCfg.save();
+				BubbleSfxEngine.get().play(mCfg.goalEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
+				return true;
+			}
+			if (inside(mx, my, leftX + thirdW + 4, bodyY + 93, thirdW, 15)) {
+				mCfg.mediaBadgeEnabled = !mCfg.mediaBadgeEnabled;
+				mCfg.save();
+				BubbleSfxEngine.get().play(mCfg.mediaBadgeEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
+				return true;
+			}
+			if (inside(mx, my, leftX + (thirdW + 4) * 2, bodyY + 93, thirdW, 15)) {
+				mCfg.goalCurrent = 0L;
+				mCfg.save();
+				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.POPUP_CLOSE);
+				return true;
+			}
+			if (inside(mx, my, leftX, bodyY + 112, halfW, 15)) {
+				var vals = MusicConfig.AlertPosition.values();
+				mCfg.alertPosition = vals[(mCfg.alertPosition.ordinal() + 1) % vals.length];
+				mCfg.save();
+				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+				return true;
+			}
+			if (inside(mx, my, leftX + halfW + 4, bodyY + 112, halfW, 15)) {
+				var vals = MusicConfig.MediaPosition.values();
+				mCfg.mediaPosition = vals[(mCfg.mediaPosition.ordinal() + 1) % vals.length];
+				mCfg.save();
+				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+				return true;
+			}
+			// Right panel Replay buttons
+			int rightX = px + panelW - rightW - 12;
+			int ix = rightX + 10;
+			int innerW = rightW - 20;
+			List<SociaBuzzManager.DonationAlert> list = sb.history();
+			int count = Math.min(8, list.size());
+			int start = list.size() - count;
+			for (int i = 0; i < count; i++) {
+				int ry = bodyY + 26 + i * 18;
+				if (inside(mx, my, ix + innerW - 15, ry, 16, 15)) {
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
+					sb.replayDonation(list.get(start + i));
+					onClose();
+					return true;
+				}
 			}
 		} else if (activeTab == TabMode.LIVE_CHAT) {
 			MusicConfig cfg = MusicConfig.get();
@@ -1783,9 +1878,13 @@ public final class MusicExpandedScreen extends Screen {
 				renderWhitePill(g, ox, y + 54, ow, 16, "Platform: " + mCfg.chatPlatform.name(), inside(mx, my, ox, y + 54, ow, 16), openAnim);
 			}
 			case 10 -> { // SociaBuzz
-				renderWhitePill(g, ox, y + 14, ow, 16, "Posisi: " + mCfg.mediaPosition.name().replace('_', ' '), inside(mx, my, ox, y + 14, ow, 16), openAnim);
-				drawSettingsStepper(g, ox, y + 34, ow, "Skala", Math.round(mCfg.mediaScale * 100) + "%", mx, my, titleCol, subCol);
-				renderWhitePill(g, ox, y + 54, ow, 16, "Test MediaShare", inside(mx, my, ox, y + 54, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 14, half, 16, "TTS ID: " + (mCfg.ttsEnabled ? "ON" : "OFF"), inside(mx, my, ox, y + 14, half, 16), openAnim);
+				renderWhitePill(g, ox + half + 4, y + 14, half, 16, "Goal: " + (mCfg.goalEnabled ? "ON" : "OFF"), inside(mx, my, ox + half + 4, y + 14, half, 16), openAnim);
+				drawSettingsStepper(g, ox, y + 34, ow, "TTS Vol", Math.round(mCfg.ttsVolume * 100) + "%", mx, my, titleCol, subCol);
+				drawSettingsStepper(g, ox, y + 54, ow, "Skala MS", Math.round(mCfg.mediaScale * 100) + "%", mx, my, titleCol, subCol);
+				renderWhitePill(g, ox, y + 74, half, 16, "A:" + mCfg.alertPosition.name(), inside(mx, my, ox, y + 74, half, 16), openAnim);
+				renderWhitePill(g, ox + half + 4, y + 74, half, 16, "M:" + mCfg.mediaPosition.name().replace("TOP_", ""), inside(mx, my, ox + half + 4, y + 74, half, 16), openAnim);
+				renderWhitePill(g, ox, y + 96, ow, 16, "Test MediaShare", inside(mx, my, ox, y + 96, ow, 16), openAnim);
 			}
 			default -> { // Sistem
 				renderWhitePill(g, ox, y + 14, ow, 16, "Perf: " + (mCfg.performanceMode ? "Ultra" : "Normal"), inside(mx, my, ox, y + 14, ow, 16), openAnim);
@@ -2002,10 +2101,15 @@ public final class MusicExpandedScreen extends Screen {
 				if (inside(mx, my, ox, bodyY + 54, ow, 16)) { var vals = MusicConfig.ChatPlatform.values(); mCfg.chatPlatform = vals[(mCfg.chatPlatform.ordinal() + 1) % vals.length]; mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 			}
 			case 10 -> { // SociaBuzz
-				if (inside(mx, my, ox, bodyY + 14, ow, 16)) { var vals = MusicConfig.MediaPosition.values(); mCfg.mediaPosition = vals[(mCfg.mediaPosition.ordinal() + 1) % vals.length]; mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox + ow - 58, bodyY + 34, 16, 15)) { mCfg.mediaScale = Math.max(0.6f, mCfg.mediaScale - 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox + ow - 16, bodyY + 34, 16, 15)) { mCfg.mediaScale = Math.min(1.6f, mCfg.mediaScale + 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox, bodyY + 54, ow, 16)) {
+				if (inside(mx, my, ox, bodyY + 14, half, 16)) { mCfg.ttsEnabled = !mCfg.ttsEnabled; mCfg.save(); BubbleSfxEngine.get().play(mCfg.ttsEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox + half + 4, bodyY + 14, half, 16)) { mCfg.goalEnabled = !mCfg.goalEnabled; mCfg.save(); BubbleSfxEngine.get().play(mCfg.goalEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox + ow - 58, bodyY + 34, 16, 15)) { mCfg.ttsVolume = Math.max(0.0f, mCfg.ttsVolume - 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 34, 16, 15)) { mCfg.ttsVolume = Math.min(1.0f, mCfg.ttsVolume + 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 58, bodyY + 54, 16, 15)) { mCfg.mediaScale = Math.max(0.6f, mCfg.mediaScale - 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 54, 16, 15)) { mCfg.mediaScale = Math.min(1.6f, mCfg.mediaScale + 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox, bodyY + 74, half, 16)) { var vals = MusicConfig.AlertPosition.values(); mCfg.alertPosition = vals[(mCfg.alertPosition.ordinal() + 1) % vals.length]; mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + half + 4, bodyY + 74, half, 16)) { var vals = MusicConfig.MediaPosition.values(); mCfg.mediaPosition = vals[(mCfg.mediaPosition.ordinal() + 1) % vals.length]; mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox, bodyY + 96, ow, 16)) {
 					SociaBuzzManager.get().triggerTestMediaShare();
 					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
 					onClose();
