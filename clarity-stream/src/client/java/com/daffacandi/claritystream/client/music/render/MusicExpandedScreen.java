@@ -235,12 +235,8 @@ public final class MusicExpandedScreen extends Screen {
 				ClarityTheme.WINDOW_RADIUS + 1.0f, brdCol, 0.0f);
 		GlassRenderer.renderGlassPanelWithColor(g, px, py, panelW, PANEL_H,
 				ClarityTheme.WINDOW_RADIUS, winBgCol, 0.40f * openAnim);
-		if (tc.dynamicEngineEnabled && tc.cardBorder.mode != ClarityThemeConfig.ColorMode.SOLID) {
-			DynamicColorResolver.fillHorizontalBar(g, px + 8, py + 1, panelW - 16, 2, tc.cardBorder, smoothedWaves, 0.85f * openAnim);
-		} else if (winGrad.enabled) {
-			GradientRenderer.fillHorizontalGradient(g, px + 6, py + 1, panelW - 12, 2,
-					ClarityGradientTheme.forTarget(4), themeCfg.gradientSpeed, 0.55f * openAnim);
-		}
+		// Subtle 1px top specular glass rim (pure Liquid Glass, zero RGB)
+		g.fill(px + 14, py + 1, px + panelW - 14, py + 2, ClarityTheme.withAlpha(0x38FFFFFF, openAnim));
 		// Left Icon Rail (#80080A0F) + 1px hairline separator
 		GlassRenderer.renderGlassPanelWithColor(g, px, py, railW, PANEL_H,
 				ClarityTheme.WINDOW_RADIUS, ClarityTheme.withAlpha(ClarityTheme.RAIL_BG, openAnim), 0.0f);
@@ -283,6 +279,9 @@ public final class MusicExpandedScreen extends Screen {
 		}
 
 		int closeBtnX = px + panelW - 22;
+		int hr = java.time.LocalTime.now().getHour();
+		String greeting = hr < 12 ? "Good Morning" : (hr < 18 ? "Good Afternoon" : "Good Evening");
+		g.drawString(font, greeting, closeBtnX - font.width(greeting) - 8, py + 9, ClarityTheme.withAlpha(subColor, 0.85f * openAnim), false);
 		boolean closeHov = inside(mouseX, mouseY, closeBtnX, py + 6, 16, 14);
 		GlassRenderer.renderGlassPanelWithColor(g, closeBtnX, py + 6, 16, 14, 5.0f,
 				ClarityTheme.withAlpha(closeHov ? ClarityTheme.DANGER : ClarityTheme.CARD_SURFACE, openAnim), 0.0f);
@@ -2004,17 +2003,21 @@ public final class MusicExpandedScreen extends Screen {
 				renderWhitePill(g, ox, y + 96, ow, 16, "Teks Gradasi: " + (mCfg.gradientTextEnabled ? "ON" : "OFF"), inside(mx, my, ox, y + 96, ow, 16), openAnim);
 				renderWhitePill(g, ox, y + 116, ow, 16, "Preset: " + trimText(mCfg.gradientPreset, ow - 44), inside(mx, my, ox, y + 116, ow, 16), openAnim);
 				renderPillTab(g, ox, y + 136, ow, 16, "Acak 2-Warna", false, inside(mx, my, ox, y + 136, ow, 16), openAnim);
-				// 3-Mode Dynamic Color Engine Quick Presets (SOLID / EQ / RGB)
+				// Pure SOLID Liquid Glass Presets (RGB removed per user request)
 				ClarityThemeConfig tc = ClarityThemeConfig.get();
 				int qW = (ow - 4) / 2;
-				renderPillTab(g, ox, y + 158, qW, 15, "Cyber RGB", tc.dynamicEngineEnabled && "cyber_rgb_pulse".equals(tc.activePresetId),
+				renderPillTab(g, ox, y + 158, qW, 15, "Frost", "liquid_glass_default".equals(tc.activePresetId),
 						inside(mx, my, ox, y + 158, qW, 15), openAnim);
-				renderPillTab(g, ox + qW + 4, y + 158, qW, 15, "Bass Cyan", tc.dynamicEngineEnabled && "bass_reactor".equals(tc.activePresetId),
+				renderPillTab(g, ox + qW + 4, y + 158, qW, 15, "Amethyst", "velvet_amethyst_glass".equals(tc.activePresetId),
 						inside(mx, my, ox + qW + 4, y + 158, qW, 15), openAnim);
-				renderPillTab(g, ox, y + 176, qW, 15, "Chroma RGB", tc.dynamicEngineEnabled && "gamer_chroma".equals(tc.activePresetId),
+				renderPillTab(g, ox, y + 176, qW, 15, "Obsidian", "ios_obsidian_notch".equals(tc.activePresetId),
 						inside(mx, my, ox, y + 176, qW, 15), openAnim);
-				renderPillTab(g, ox + qW + 4, y + 176, qW, 15, "Obsidian", !tc.dynamicEngineEnabled || "obsidian_solid".equals(tc.activePresetId),
+				renderPillTab(g, ox + qW + 4, y + 176, qW, 15, "Emerald", "emerald_aurora_glass".equals(tc.activePresetId),
 						inside(mx, my, ox + qW + 4, y + 176, qW, 15), openAnim);
+				renderPillTab(g, ox, y + 194, qW, 15, "Sakura", "sakura_rose_quartz".equals(tc.activePresetId),
+						inside(mx, my, ox, y + 194, qW, 15), openAnim);
+				renderPillTab(g, ox + qW + 4, y + 194, qW, 15, "Sapphire", "midnight_sapphire".equals(tc.activePresetId),
+						inside(mx, my, ox + qW + 4, y + 194, qW, 15), openAnim);
 			}
 			case 1 -> { // Kaca & Font
 				drawSettingsStepper(g, ox, y + 14, ow, "Opasitas", Math.round(gCfg.opacity * 100) + "%", mx, my, titleCol, subCol);
@@ -2277,28 +2280,12 @@ public final class MusicExpandedScreen extends Screen {
 					return true;
 				}
 				int qW = (ow - 4) / 2;
-				if (inside(mx, my, ox, bodyY + 158, qW, 15)) {
-					ClarityThemeConfig.get().applyPreset("cyber_rgb_pulse");
-					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
-					return true;
-				}
-				if (inside(mx, my, ox + qW + 4, bodyY + 158, qW, 15)) {
-					ClarityThemeConfig.get().applyPreset("bass_reactor");
-					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
-					return true;
-				}
-				if (inside(mx, my, ox, bodyY + 176, qW, 15)) {
-					ClarityThemeConfig.get().applyPreset("gamer_chroma");
-					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
-					return true;
-				}
-				if (inside(mx, my, ox + qW + 4, bodyY + 176, qW, 15)) {
-					ClarityThemeConfig.get().applyPreset("obsidian_solid");
-					ClarityThemeConfig.get().dynamicEngineEnabled = false;
-					ClarityThemeConfig.get().save();
-					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
-					return true;
-				}
+				if (inside(mx, my, ox, bodyY + 158, qW, 15)) { ClarityThemeConfig.get().applyPreset("liquid_glass_default"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox + qW + 4, bodyY + 158, qW, 15)) { ClarityThemeConfig.get().applyPreset("velvet_amethyst_glass"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox, bodyY + 176, qW, 15)) { ClarityThemeConfig.get().applyPreset("ios_obsidian_notch"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox + qW + 4, bodyY + 176, qW, 15)) { ClarityThemeConfig.get().applyPreset("emerald_aurora_glass"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox, bodyY + 194, qW, 15)) { ClarityThemeConfig.get().applyPreset("sakura_rose_quartz"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox + qW + 4, bodyY + 194, qW, 15)) { ClarityThemeConfig.get().applyPreset("midnight_sapphire"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
 			}
 			case 1 -> { // Kaca & Font
 				if (inside(mx, my, ox + ow - 58, bodyY + 14, 16, 15)) { gCfg.opacity = Math.max(0.10f, gCfg.opacity - 0.05f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }

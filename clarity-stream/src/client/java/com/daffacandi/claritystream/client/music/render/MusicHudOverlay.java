@@ -92,9 +92,62 @@ public final class MusicHudOverlay {
 			renderVinylWaveCard(g, font, renderer, manager, track, musicCfg, glassCfg, screenW, screenH);
 		}
 
-		if (musicCfg.showLyrics && track.hasTrack()) {
+		// State 1 — Always-visible Dual Capsule Pill (Clock Pill + Media Pill, works Play OR Pause!)
+		renderState1DualPill(g, font, renderer, track, musicCfg, screenW);
+
+		if (musicCfg.showLyrics && track.hasTrack() && track.playing()) {
 			renderTopKaraokeLyrics(g, font, renderer, track, musicCfg, glassCfg, screenW);
 		}
+	}
+
+	private static void renderState1DualPill(GuiGraphics g, Font font, MusicGlassRenderer renderer,
+											 TrackState track, MusicConfig musicCfg, int screenW) {
+		ClarityThemeConfig tc = ClarityThemeConfig.get();
+		int bgBase = DynamicColorResolver.resolve(tc.windowGlass, 0.5f, smoothedWaves);
+		int brdCol = DynamicColorResolver.resolve(tc.cardBorder, 0.5f, smoothedWaves);
+		int accCol = DynamicColorResolver.resolve(tc.accentAndControls, 0.5f, smoothedWaves);
+		int txtPrimary = DynamicColorResolver.resolve(tc.primaryText, 0.5f, smoothedWaves);
+
+		String timeStr = java.time.LocalTime.now().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"));
+		int pillH = 22;
+		int clockW = font.width(timeStr) + 18;
+		int mediaW = 148;
+		int gap = 5;
+		int totalW = clockW + gap + mediaW;
+		int startX = (screenW - totalW) / 2;
+		int y = 6;
+
+		// Left: Clock Pill (HH:mm + status activity dot)
+		GlassRenderer.renderGlassPanelWithColor(g, startX - 1, y - 1, clockW + 2, pillH + 2, 12.0f,
+				ClarityTheme.withAlpha(brdCol, animatedAlpha), 0.0f);
+		GlassRenderer.renderGlassPanelWithColor(g, startX, y, clockW, pillH, 11.0f,
+				ClarityTheme.withAlpha(bgBase, animatedAlpha * 0.94f), 0.25f * animatedAlpha);
+		g.fill(startX + 7, y + 1, startX + clockW - 7, y + 2, ClarityTheme.withAlpha(0x38FFFFFF, animatedAlpha));
+		int dotCol = track.playing() ? 0xFF4ADE80 : 0xFF94A3B8;
+		g.fill(startX + 6, y + 9, startX + 10, y + 13, ClarityTheme.withAlpha(dotCol, animatedAlpha));
+		g.drawString(font, timeStr, startX + 13, y + 7, ClarityTheme.withAlpha(txtPrimary, animatedAlpha), false);
+
+		// Right: Media Pill (Cover + Title + Artist + circular Play/Pause + Next)
+		int mx = startX + clockW + gap;
+		GlassRenderer.renderGlassPanelWithColor(g, mx - 1, y - 1, mediaW + 2, pillH + 2, 12.0f,
+				ClarityTheme.withAlpha(brdCol, animatedAlpha), 0.0f);
+		GlassRenderer.renderGlassPanelWithColor(g, mx, y, mediaW, pillH, 11.0f,
+				ClarityTheme.withAlpha(bgBase, animatedAlpha * 0.94f), 0.25f * animatedAlpha);
+		g.fill(mx + 8, y + 1, mx + mediaW - 8, y + 2, ClarityTheme.withAlpha(0x38FFFFFF, animatedAlpha));
+
+		renderer.renderAlbumArt(g, track.albumArtTexture(), mx + 4, y + 3, 16, 5.0f, animatedAlpha);
+		String title = track.hasTrack() ? trimLyric(font, track.title(), 80) : "Not Playing";
+		String artist = track.hasTrack() ? trimLyric(font, track.artist(), 80) : "Paused";
+		g.drawString(font, title, mx + 24, y + 3, ClarityTheme.withAlpha(txtPrimary, animatedAlpha), false);
+		g.drawString(font, artist, mx + 24, y + 12, ClarityTheme.withAlpha(0xFF94A3B8, animatedAlpha), false);
+
+		// Circular Play/Pause button + Next glyph
+		int btnX = mx + mediaW - 30;
+		GlassRenderer.renderGlassPanelWithColor(g, btnX, y + 4, 14, 14, 7.0f,
+				ClarityTheme.withAlpha(track.playing() ? 0xFFFFFFFF : accCol, animatedAlpha), 0.0f);
+		String glyph = track.playing() ? "||" : "▶";
+		g.drawString(font, glyph, btnX + (14 - font.width(glyph)) / 2, y + 7, 0xFF0B0E14, false);
+		g.drawString(font, ">|", mx + mediaW - 13, y + 7, ClarityTheme.withAlpha(txtPrimary, animatedAlpha), false);
 	}
 
 	private static void renderMinimalCard(GuiGraphics g, Font font, MusicGlassRenderer renderer, TrackState track,

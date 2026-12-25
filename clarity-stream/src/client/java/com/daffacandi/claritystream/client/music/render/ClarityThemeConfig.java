@@ -6,10 +6,11 @@ import net.fabricmc.loader.api.FabricLoader;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 
 /**
- * ClarityMod UI Theme v3 — 3-Mode Dynamic Color Engine config (SOLID / EQUALIZER_REACTIVE / RGB_SPECTRUM).
- * Persisted cleanly to config/clarity-theme-v3.json.
+ * ClarityMod Liquid Glass v4 — Pure SOLID theme engine (RGB rainbow removed per user request).
+ * Supports 10 curated solid Liquid Glass presets + optional subtle Equalizer brightness pulse.
  */
 public final class ClarityThemeConfig {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
@@ -17,7 +18,7 @@ public final class ClarityThemeConfig {
 	private static ClarityThemeConfig instance;
 
 	public enum ColorMode {
-		SOLID, EQUALIZER_REACTIVE, RGB_SPECTRUM
+		SOLID, EQUALIZER_REACTIVE
 	}
 
 	public enum FreqBand {
@@ -26,10 +27,10 @@ public final class ClarityThemeConfig {
 
 	public static class EqConfig {
 		public FreqBand frequencyBand = FreqBand.FULL_RMS;
-		public float minBrightness = 0.35f;
+		public float minBrightness = 0.55f;
 		public float maxBrightness = 1.0f;
-		public float sensitivity = 1.5f;
-		public boolean beatFlash = true;
+		public float sensitivity = 1.3f;
+		public boolean beatFlash = false;
 
 		public EqConfig() {}
 
@@ -43,38 +44,27 @@ public final class ClarityThemeConfig {
 	}
 
 	public static class RgbConfig {
-		public float speed = 1.0f;
-		public float saturation = 0.90f;
+		public float speed = 0.0f;
+		public float saturation = 0.0f;
 		public float brightness = 1.0f;
-		public float spreadAngle = 180.0f;
-
-		public RgbConfig() {}
-
-		public RgbConfig(float speed, float sat, float bri, float spread) {
-			this.speed = speed;
-			this.saturation = sat;
-			this.brightness = bri;
-			this.spreadAngle = spread;
-		}
+		public float spreadAngle = 0.0f;
 	}
 
 	public static class TargetConfig {
 		public ColorMode mode = ColorMode.SOLID;
 		public String primaryHex = "#38BDF8";
-		public String secondaryHex = "#C084FC";
+		public String secondaryHex = "#818CF8";
 		public float opacity = 1.0f;
 		public EqConfig eqConfig = new EqConfig();
 		public RgbConfig rgbConfig = new RgbConfig();
 
 		public TargetConfig() {}
 
-		public TargetConfig(ColorMode mode, String primary, String secondary, float opacity, EqConfig eq, RgbConfig rgb) {
+		public TargetConfig(ColorMode mode, String primary, String secondary, float opacity) {
 			this.mode = mode;
 			this.primaryHex = primary;
 			this.secondaryHex = secondary;
 			this.opacity = opacity;
-			this.eqConfig = eq;
-			this.rgbConfig = rgb;
 		}
 
 		public int primaryArgb() {
@@ -82,47 +72,42 @@ public final class ClarityThemeConfig {
 		}
 
 		public int secondaryArgb() {
-			return parseHex(secondaryHex, 0xFFC084FC);
-		}
-
-		public void setPrimaryArgb(int argb) {
-			this.primaryHex = String.format("#%06X", argb & 0x00FFFFFF);
-		}
-
-		public void setSecondaryArgb(int argb) {
-			this.secondaryHex = String.format("#%06X", argb & 0x00FFFFFF);
+			return parseHex(secondaryHex, 0xFF818CF8);
 		}
 	}
+
+	public record SolidPreset(String id, String name, String windowBg, String cardBg,
+							  String borderHex, String accentHex, String accent2Hex, String textHex) {
+	}
+
+	public static final List<SolidPreset> SOLID_PRESETS = List.of(
+			new SolidPreset("liquid_glass_default", "Frost", "#141923", "#1E293B", "#4DFFFFFF", "#38BDF8", "#818CF8", "#F8FAFC"),
+			new SolidPreset("velvet_amethyst_glass", "Amethyst", "#3B176F", "#4C1D95", "#5CE9D5FF", "#C084FC", "#F472B6", "#FFFFFF"),
+			new SolidPreset("ios_obsidian_notch", "Obsidian", "#09090E", "#161820", "#38FFFFFF", "#22C55E", "#4ADE80", "#FFFFFF"),
+			new SolidPreset("sunset_liquid_coral", "Coral", "#5E2312", "#7C2D12", "#50FDBA74", "#FB923C", "#F43F5E", "#FFF7ED"),
+			new SolidPreset("emerald_aurora_glass", "Emerald", "#063D2F", "#064E3B", "#4D6EE7B7", "#34D399", "#2DD4BF", "#ECFDF5"),
+			new SolidPreset("sakura_rose_quartz", "Sakura", "#5D1331", "#831843", "#55FBCFE8", "#F472B6", "#FB7185", "#FDF2F8"),
+			new SolidPreset("midnight_sapphire", "Sapphire", "#13265A", "#1E3A8A", "#5093C5FD", "#60A5FA", "#38BDF8", "#EFF6FF"),
+			new SolidPreset("golden_amber_lounge", "Amber", "#4D220A", "#78350F", "#50FCD34D", "#FBBF24", "#F59E0B", "#FFFBEB"),
+			new SolidPreset("arctic_crystal_frost", "Arctic", "#1E293B", "#334155", "#5EE2E8F0", "#E2E8F0", "#38BDF8", "#FFFFFF"),
+			new SolidPreset("minimal_slate", "Slate", "#111318", "#1F242E", "#4094A3B8", "#94A3B8", "#CBD5E1", "#F8FAFC")
+	);
 
 	public static final String[] TARGET_KEYS = {
 			"Window Glass", "Card Surface", "Card Border",
 			"Aksen & Tombol", "Waveform", "Teks Utama", "Teks Lirik & HUD"
 	};
 
-	public boolean dynamicEngineEnabled = false;
-	public int activeTargetIdx = 4; // default: Waveform
-	public String activePresetId = "obsidian_solid";
-	public TargetConfig windowGlass = new TargetConfig(ColorMode.SOLID, "#0D1017", "#161B26", 0.86f,
-			new EqConfig(FreqBand.BASS_LOW, 0.35f, 1.0f, 1.4f, false),
-			new RgbConfig(0.4f, 0.70f, 0.25f, 45.0f));
-	public TargetConfig cardSurface = new TargetConfig(ColorMode.EQUALIZER_REACTIVE, "#182232", "#38BDF8", 0.65f,
-			new EqConfig(FreqBand.FULL_RMS, 0.25f, 0.90f, 1.6f, true),
-			new RgbConfig(0.8f, 0.80f, 0.45f, 90.0f));
-	public TargetConfig cardBorder = new TargetConfig(ColorMode.RGB_SPECTRUM, "#38BDF8", "#A855F7", 0.78f,
-			new EqConfig(FreqBand.BASS_LOW, 0.30f, 1.0f, 1.8f, true),
-			new RgbConfig(1.2f, 0.95f, 1.0f, 180.0f));
-	public TargetConfig accentAndControls = new TargetConfig(ColorMode.EQUALIZER_REACTIVE, "#38BDF8", "#818CF8", 1.0f,
-			new EqConfig(FreqBand.MID_VOCAL, 0.55f, 1.0f, 1.5f, true),
-			new RgbConfig(1.0f, 0.90f, 1.0f, 120.0f));
-	public TargetConfig waveformAndVisualizer = new TargetConfig(ColorMode.RGB_SPECTRUM, "#38BDF8", "#C084FC", 1.0f,
-			new EqConfig(FreqBand.PER_BAR_SPECTRUM, 0.45f, 1.0f, 1.7f, true),
-			new RgbConfig(1.5f, 0.95f, 1.0f, 240.0f));
-	public TargetConfig primaryText = new TargetConfig(ColorMode.SOLID, "#F8FAFC", "#38BDF8", 1.0f,
-			new EqConfig(FreqBand.HIGH_TREBLE, 0.75f, 1.0f, 1.2f, false),
-			new RgbConfig(0.9f, 0.70f, 1.0f, 160.0f));
-	public TargetConfig lyricsAndHud = new TargetConfig(ColorMode.EQUALIZER_REACTIVE, "#38BDF8", "#F472B6", 1.0f,
-			new EqConfig(FreqBand.FULL_RMS, 0.60f, 1.0f, 1.5f, true),
-			new RgbConfig(1.1f, 0.90f, 1.0f, 180.0f));
+	public boolean dynamicEngineEnabled = true;
+	public int activeTargetIdx = 0;
+	public String activePresetId = "liquid_glass_default";
+	public TargetConfig windowGlass = new TargetConfig(ColorMode.SOLID, "#141923", "#0B0E14", 0.84f);
+	public TargetConfig cardSurface = new TargetConfig(ColorMode.SOLID, "#1E293B", "#334155", 0.58f);
+	public TargetConfig cardBorder = new TargetConfig(ColorMode.SOLID, "#4DFFFFFF", "#38FFFFFF", 0.34f);
+	public TargetConfig accentAndControls = new TargetConfig(ColorMode.SOLID, "#38BDF8", "#818CF8", 1.0f);
+	public TargetConfig waveformAndVisualizer = new TargetConfig(ColorMode.SOLID, "#38BDF8", "#818CF8", 1.0f);
+	public TargetConfig primaryText = new TargetConfig(ColorMode.SOLID, "#F8FAFC", "#CBD5E1", 1.0f);
+	public TargetConfig lyricsAndHud = new TargetConfig(ColorMode.SOLID, "#38BDF8", "#818CF8", 1.0f);
 
 	public static ClarityThemeConfig get() {
 		if (instance == null) {
@@ -144,82 +129,46 @@ public final class ClarityThemeConfig {
 	}
 
 	public void applyPreset(String presetId) {
-		this.activePresetId = presetId;
-		this.dynamicEngineEnabled = true;
-		switch (presetId) {
-			case "cyber_rgb_pulse" -> {
-				windowGlass.mode = ColorMode.SOLID;
-				windowGlass.primaryHex = "#0D1017";
-				windowGlass.opacity = 0.86f;
-				cardSurface.mode = ColorMode.EQUALIZER_REACTIVE;
-				cardSurface.primaryHex = "#182232";
-				cardSurface.secondaryHex = "#38BDF8";
-				cardBorder.mode = ColorMode.RGB_SPECTRUM;
-				cardBorder.rgbConfig.speed = 1.2f;
-				accentAndControls.mode = ColorMode.EQUALIZER_REACTIVE;
-				accentAndControls.primaryHex = "#38BDF8";
-				accentAndControls.secondaryHex = "#C084FC";
-				waveformAndVisualizer.mode = ColorMode.RGB_SPECTRUM;
-				waveformAndVisualizer.rgbConfig.speed = 1.5f;
-				lyricsAndHud.mode = ColorMode.RGB_SPECTRUM;
-			}
-			case "bass_reactor" -> {
-				windowGlass.mode = ColorMode.SOLID;
-				windowGlass.primaryHex = "#07121A";
-				windowGlass.opacity = 0.88f;
-				cardSurface.mode = ColorMode.EQUALIZER_REACTIVE;
-				cardSurface.primaryHex = "#0E2230";
-				cardSurface.secondaryHex = "#06B6D4";
-				cardBorder.mode = ColorMode.EQUALIZER_REACTIVE;
-				cardBorder.primaryHex = "#06B6D4";
-				cardBorder.secondaryHex = "#3B82F6";
-				accentAndControls.mode = ColorMode.EQUALIZER_REACTIVE;
-				accentAndControls.primaryHex = "#06B6D4";
-				accentAndControls.secondaryHex = "#3B82F6";
-				waveformAndVisualizer.mode = ColorMode.EQUALIZER_REACTIVE;
-				waveformAndVisualizer.primaryHex = "#06B6D4";
-				waveformAndVisualizer.secondaryHex = "#38BDF8";
-				lyricsAndHud.mode = ColorMode.EQUALIZER_REACTIVE;
-				lyricsAndHud.primaryHex = "#06B6D4";
-				lyricsAndHud.secondaryHex = "#3B82F6";
-			}
-			case "gamer_chroma" -> {
-				windowGlass.mode = ColorMode.RGB_SPECTRUM;
-				windowGlass.rgbConfig.brightness = 0.22f;
-				windowGlass.rgbConfig.speed = 0.6f;
-				windowGlass.opacity = 0.88f;
-				cardSurface.mode = ColorMode.RGB_SPECTRUM;
-				cardSurface.rgbConfig.brightness = 0.35f;
-				cardSurface.rgbConfig.speed = 0.9f;
-				cardBorder.mode = ColorMode.RGB_SPECTRUM;
-				cardBorder.rgbConfig.speed = 1.6f;
-				accentAndControls.mode = ColorMode.RGB_SPECTRUM;
-				accentAndControls.rgbConfig.speed = 1.4f;
-				waveformAndVisualizer.mode = ColorMode.RGB_SPECTRUM;
-				waveformAndVisualizer.rgbConfig.speed = 2.0f;
-				lyricsAndHud.mode = ColorMode.RGB_SPECTRUM;
-				lyricsAndHud.rgbConfig.speed = 1.5f;
-			}
-			default -> { // obsidian_solid
-				windowGlass.mode = ColorMode.SOLID;
-				windowGlass.primaryHex = "#0D1017";
-				windowGlass.opacity = 0.86f;
-				cardSurface.mode = ColorMode.SOLID;
-				cardSurface.primaryHex = "#151A24";
-				cardSurface.opacity = 0.65f;
-				cardBorder.mode = ColorMode.SOLID;
-				cardBorder.primaryHex = "#334155";
-				cardBorder.opacity = 0.70f;
-				accentAndControls.mode = ColorMode.SOLID;
-				accentAndControls.primaryHex = "#38BDF8";
-				waveformAndVisualizer.mode = ColorMode.SOLID;
-				waveformAndVisualizer.primaryHex = "#38BDF8";
-				primaryText.mode = ColorMode.SOLID;
-				primaryText.primaryHex = "#F8FAFC";
-				lyricsAndHud.mode = ColorMode.SOLID;
-				lyricsAndHud.primaryHex = "#38BDF8";
+		SolidPreset found = SOLID_PRESETS.get(0);
+		for (SolidPreset p : SOLID_PRESETS) {
+			if (p.id().equals(presetId)) {
+				found = p;
+				break;
 			}
 		}
+		this.activePresetId = found.id();
+		this.dynamicEngineEnabled = true;
+
+		windowGlass.mode = ColorMode.SOLID;
+		windowGlass.primaryHex = found.windowBg();
+		windowGlass.opacity = 0.84f;
+
+		cardSurface.mode = ColorMode.SOLID;
+		cardSurface.primaryHex = found.cardBg();
+		cardSurface.opacity = 0.58f;
+
+		cardBorder.mode = ColorMode.SOLID;
+		cardBorder.primaryHex = found.borderHex().length() > 7 ? "#" + found.borderHex().substring(3) : found.borderHex();
+		cardBorder.opacity = 0.34f;
+
+		accentAndControls.mode = ColorMode.SOLID;
+		accentAndControls.primaryHex = found.accentHex();
+		accentAndControls.secondaryHex = found.accent2Hex();
+		accentAndControls.opacity = 1.0f;
+
+		waveformAndVisualizer.mode = ColorMode.SOLID;
+		waveformAndVisualizer.primaryHex = found.accentHex();
+		waveformAndVisualizer.secondaryHex = found.accent2Hex();
+		waveformAndVisualizer.opacity = 1.0f;
+
+		primaryText.mode = ColorMode.SOLID;
+		primaryText.primaryHex = found.textHex();
+		primaryText.opacity = 1.0f;
+
+		lyricsAndHud.mode = ColorMode.SOLID;
+		lyricsAndHud.primaryHex = found.accentHex();
+		lyricsAndHud.secondaryHex = found.accent2Hex();
+		lyricsAndHud.opacity = 1.0f;
 		save();
 	}
 
@@ -229,6 +178,9 @@ public final class ClarityThemeConfig {
 		try {
 			if (clean.length() == 6) {
 				return 0xFF000000 | Integer.parseInt(clean, 16);
+			}
+			if (clean.length() == 8) {
+				return (int) Long.parseLong(clean, 16);
 			}
 		} catch (NumberFormatException ignored) {
 		}
@@ -260,6 +212,14 @@ public final class ClarityThemeConfig {
 		if (waveformAndVisualizer == null) waveformAndVisualizer = d.waveformAndVisualizer;
 		if (primaryText == null) primaryText = d.primaryText;
 		if (lyricsAndHud == null) lyricsAndHud = d.lyricsAndHud;
+		// Force SOLID if old saved file had removed RGB enum
+		if (windowGlass.mode == null) windowGlass.mode = ColorMode.SOLID;
+		if (cardSurface.mode == null) cardSurface.mode = ColorMode.SOLID;
+		if (cardBorder.mode == null) cardBorder.mode = ColorMode.SOLID;
+		if (accentAndControls.mode == null) accentAndControls.mode = ColorMode.SOLID;
+		if (waveformAndVisualizer.mode == null) waveformAndVisualizer.mode = ColorMode.SOLID;
+		if (primaryText.mode == null) primaryText.mode = ColorMode.SOLID;
+		if (lyricsAndHud.mode == null) lyricsAndHud.mode = ColorMode.SOLID;
 		activeTargetIdx = Math.max(0, Math.min(TARGET_KEYS.length - 1, activeTargetIdx));
 	}
 
