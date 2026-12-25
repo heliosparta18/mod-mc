@@ -1,0 +1,144 @@
+{
+  "id": "japanese_pagoda_house_11x11",
+  "name": "Japanese Pagoda House",
+  "category": "JAPANESE",
+  "license": "CC0",
+  "dimensions": {
+    "x": 11,
+    "y": 9,
+    "z": 11
+  },
+  "tags": [
+    "jepang",
+    "japanese",
+    "pagoda",
+    "rumah jepang"
+  ],
+  "palette": {
+    "F": "minecraft:polished_andesite",
+    "W": "minecraft:white_concrete",
+    "C": "minecraft:dark_oak_log",
+    "G": "minecraft:glass_pane",
+    "R": "minecraft:dark_prismarine_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF"
+    ],
+    [
+      "CWWWW.WWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "WL........W",
+      "CWWWWWWWWWC"
+    ],
+    [
+      "CWWWW.WWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "G.........G",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "CWWWWGWWWWC"
+    ],
+    [
+      "CWWWWWWWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "CWWWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "CWWWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "CWWWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "CWWWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR"
+    ],
+    [
+      "...........",
+      ".RRRRRRRRR.",
+      ".RRRRRRRRR.",
+      ".RRRRRRRRR.",
+      ".RRRRRRRRR.",
+      ".RRRRRRRRR.",
+      ".RRRRRRRRR.",
+      ".RRRRRRRRR.",
+      ".RRRRRRRRR.",
+      ".RRRRRRRRR.",
+      "..........."
+    ]
+  ]
+}

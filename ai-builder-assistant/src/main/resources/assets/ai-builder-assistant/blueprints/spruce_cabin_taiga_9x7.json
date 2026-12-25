@@ -1,0 +1,91 @@
+{
+  "id": "spruce_cabin_taiga_9x7",
+  "name": "Spruce Cabin Taiga",
+  "category": "STARTER",
+  "license": "CC0",
+  "dimensions": {
+    "x": 9,
+    "y": 7,
+    "z": 7
+  },
+  "tags": [
+    "spruce",
+    "kabin",
+    "cabin",
+    "taiga",
+    "kayu"
+  ],
+  "palette": {
+    "F": "minecraft:cobblestone",
+    "W": "minecraft:spruce_planks",
+    "C": "minecraft:spruce_log",
+    "G": "minecraft:glass_pane",
+    "R": "minecraft:spruce_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF"
+    ],
+    [
+      "CWWW.WWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "WL......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWW.WWWC",
+      "W.......W",
+      "W.......W",
+      "G.......G",
+      "W.......W",
+      "W.......W",
+      "CWWWGWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR"
+    ],
+    [
+      ".........",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      "........."
+    ]
+  ]
+}

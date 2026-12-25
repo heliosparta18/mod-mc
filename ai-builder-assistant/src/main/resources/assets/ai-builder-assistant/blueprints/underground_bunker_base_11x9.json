@@ -1,0 +1,82 @@
+{
+  "id": "underground_bunker_base_11x9",
+  "name": "Underground Bunker Base",
+  "category": "STARTER",
+  "license": "CC0",
+  "dimensions": {
+    "x": 11,
+    "y": 5,
+    "z": 9
+  },
+  "tags": [
+    "bunker",
+    "bawah tanah",
+    "underground",
+    "base"
+  ],
+  "palette": {
+    "F": "minecraft:deepslate_tiles",
+    "W": "minecraft:stone_bricks",
+    "C": "minecraft:polished_deepslate",
+    "G": "minecraft:tinted_glass",
+    "R": "minecraft:glass",
+    "L": "minecraft:sea_lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF"
+    ],
+    [
+      "CWWWW.WWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "WL........W",
+      "CWWWWWWWWWC"
+    ],
+    [
+      "CWWWW.WWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "G.........G",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "CWWWWGWWWWC"
+    ],
+    [
+      "CWWWWWWWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "CWWWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR"
+    ]
+  ]
+}

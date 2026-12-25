@@ -1,0 +1,105 @@
+{
+  "id": "storage_barn_warehouse_13x9",
+  "name": "Storage Barn Warehouse",
+  "category": "UTILITY",
+  "license": "CC0",
+  "dimensions": {
+    "x": 13,
+    "y": 7,
+    "z": 9
+  },
+  "tags": [
+    "gudang",
+    "storage",
+    "warehouse",
+    "barn",
+    "chest"
+  ],
+  "palette": {
+    "F": "minecraft:stone_bricks",
+    "W": "minecraft:oak_planks",
+    "C": "minecraft:spruce_log",
+    "G": "minecraft:glass_pane",
+    "R": "minecraft:spruce_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF"
+    ],
+    [
+      "CWWWWW.WWWWWC",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "WL..........W",
+      "CWWWWWWWWWWWC"
+    ],
+    [
+      "CWWWWW.WWWWWC",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "G...........G",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "CWWWWWGWWWWWC"
+    ],
+    [
+      "CWWWWWWWWWWWC",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "CWWWWWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWWWWWC",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "CWWWWWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR"
+    ],
+    [
+      ".............",
+      ".RRRRRRRRRRR.",
+      ".RRRRRRRRRRR.",
+      ".RRRRRRRRRRR.",
+      ".RRRRRRRRRRR.",
+      ".RRRRRRRRRRR.",
+      ".RRRRRRRRRRR.",
+      ".RRRRRRRRRRR.",
+      "............."
+    ]
+  ]
+}

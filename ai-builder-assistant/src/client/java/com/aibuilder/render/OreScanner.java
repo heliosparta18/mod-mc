@@ -1,27 +1,37 @@
 package com.aibuilder.render;
 
 import com.aibuilder.config.ModConfig;
+import com.aibuilder.hud.UiSounds;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.LevelChunkSection;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 public final class OreScanner {
+	private static final int MAX_RESULTS = 12;
 	private static String targetKey = "";
+	private static Set<Block> targetBlocks = Collections.emptySet();
 	private static List<BlockPos> cachedPositions = Collections.emptyList();
+	private static long lastScanMs = 0L;
 
 	private OreScanner() {
 	}
 
 	public static boolean hasTarget() {
-		return targetKey != null && !targetKey.isEmpty();
+		return targetKey != null && !targetKey.isEmpty() && !targetBlocks.isEmpty();
 	}
 
 	public static String getTargetKey() {
@@ -32,18 +42,34 @@ public final class OreScanner {
 		return cachedPositions;
 	}
 
+	public static BlockPos getClosest() {
+		return cachedPositions.isEmpty() ? null : cachedPositions.get(0);
+	}
+
 	public static void clear() {
 		targetKey = "";
+		targetBlocks = Collections.emptySet();
 		cachedPositions = Collections.emptyList();
 	}
 
-	public static void setTarget(String key) {
+	public static boolean setTarget(String key) {
 		if (key == null || key.isBlank() || key.equalsIgnoreCase("clear") || key.equalsIgnoreCase("off")) {
 			clear();
-			return;
+			return false;
 		}
-		targetKey = key.toLowerCase(Locale.ROOT);
-		scanNow();
+		String norm = key.trim().toLowerCase(Locale.ROOT);
+		Set<Block> blocks = blocksForKey(norm);
+		if (blocks.isEmpty()) {
+			return false;
+		}
+		targetKey = norm;
+		targetBlocks = blocks;
+		lastScanMs = 0L;
+		scanNow(true);
+		if (!cachedPositions.isEmpty()) {
+			UiSounds.playFinderLock();
+		}
+		return true;
 	}
 
 	public static void detectFromPrompt(String prompt) {
@@ -53,7 +79,8 @@ public final class OreScanner {
 			clear();
 			return;
 		}
-		if (p.contains("diamond") || p.contains("berlian")) setTarget("diamond");
+		if (p.contains("diamond_block") || p.contains("diamond block")) setTarget("diamond_block");
+		else if (p.contains("diamond") || p.contains("berlian")) setTarget("diamond");
 		else if (p.contains("iron") || p.contains("besi")) setTarget("iron");
 		else if (p.contains("coal") || p.contains("batubara") || p.contains("batu bara")) setTarget("coal");
 		else if (p.contains("gold") || p.contains("emas")) setTarget("gold");
@@ -61,98 +88,137 @@ public final class OreScanner {
 		else if (p.contains("redstone")) setTarget("redstone");
 		else if (p.contains("lapis")) setTarget("lapis");
 		else if (p.contains("copper") || p.contains("tembaga")) setTarget("copper");
-		else if (p.contains("debris") || p.contains("netherite")) setTarget("debris");
+		else if (p.contains("debris") || p.contains("netherite")) setTarget("netherite");
 	}
 
-	public static void scanNow() {
+	public static void tickCheck() {
+		if (!hasTarget() || !ModConfig.isSingleplayerAllowed()) {
+			if (!cachedPositions.isEmpty()) cachedPositions = Collections.emptyList();
+			return;
+		}
+		Minecraft mc = Minecraft.getInstance();
+		if (mc.level == null || mc.player == null) return;
+
+		BlockPos playerPos = mc.player.blockPosition();
+		if (!cachedPositions.isEmpty()) {
+			BlockPos closest = cachedPositions.get(0);
+			double distSq = playerPos.distToCenterSqr(closest.getX() + 0.5, closest.getY() + 0.5, closest.getZ() + 0.5);
+			boolean broken = !targetBlocks.contains(mc.level.getBlockState(closest).getBlock());
+			double clearDist = ModConfig.get().finderClearDistance;
+			if (broken || distSq <= clearDist * clearDist) {
+				List<BlockPos> updated = new ArrayList<>(cachedPositions);
+				updated.remove(0);
+				cachedPositions = updated;
+				if (cachedPositions.isEmpty()) {
+					scanNow(true);
+				}
+				return;
+			}
+		}
+
+		long now = System.currentTimeMillis();
+		if (now - lastScanMs >= 3000L) {
+			scanNow(false);
+		}
+	}
+
+	public static void scanNow(boolean force) {
 		if (!hasTarget() || !ModConfig.isSingleplayerAllowed()) {
 			cachedPositions = Collections.emptyList();
 			return;
 		}
+		long now = System.currentTimeMillis();
+		if (!force && now - lastScanMs < 2500L) {
+			return;
+		}
+		lastScanMs = now;
+
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.level == null || mc.player == null) {
 			cachedPositions = Collections.emptyList();
 			return;
 		}
-		Set<Block> targets = blocksForKey(targetKey);
-		if (targets.isEmpty()) {
-			cachedPositions = Collections.emptyList();
-			return;
-		}
 
 		BlockPos center = mc.player.blockPosition();
-		int r = Math.min(ModConfig.get().renderDistance, 24);
-		int minY = Math.max(mc.level.getMinY(), center.getY() - r);
-		int maxY = Math.min(mc.level.getMaxY() - 1, center.getY() + r);
+		ChunkPos centerChunk = new ChunkPos(center);
+		int chunkRad = ModConfig.get().finderMaxChunkRadius;
+		int minY = mc.level.getMinY();
+		int maxY = mc.level.getMaxY();
 
 		List<BlockPos> found = new ArrayList<>();
-		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-		for (int x = center.getX() - r; x <= center.getX() + r; x++) {
-			for (int z = center.getZ() - r; z <= center.getZ() + r; z++) {
-				for (int y = minY; y <= maxY; y++) {
-					cursor.set(x, y, z);
-					if (targets.contains(mc.level.getBlockState(cursor).getBlock())) {
-						found.add(cursor.immutable());
+		for (int cx = centerChunk.x - chunkRad; cx <= centerChunk.x + chunkRad; cx++) {
+			for (int cz = centerChunk.z - chunkRad; cz <= centerChunk.z + chunkRad; cz++) {
+				LevelChunk chunk = mc.level.getChunkSource().getChunkNow(cx, cz);
+				if (chunk == null) continue;
+				LevelChunkSection[] sections = chunk.getSections();
+				int baseX = cx << 4;
+				int baseZ = cz << 4;
+				for (int sIdx = 0; sIdx < sections.length; sIdx++) {
+					LevelChunkSection sec = sections[sIdx];
+					if (sec == null || sec.hasOnlyAir()) continue;
+					if (!sec.maybeHas(st -> targetBlocks.contains(st.getBlock()))) continue;
+					int baseY = minY + (sIdx << 4);
+					if (baseY >= maxY) continue;
+					for (int ly = 0; ly < 16; ly++) {
+						for (int lz = 0; lz < 16; lz++) {
+							for (int lx = 0; lx < 16; lx++) {
+								if (targetBlocks.contains(sec.getBlockState(lx, ly, lz).getBlock())) {
+									found.add(new BlockPos(baseX + lx, baseY + ly, baseZ + lz));
+								}
+							}
+						}
 					}
 				}
 			}
 		}
+
 		found.sort(Comparator.comparingDouble(p -> p.distSqr(center)));
-		if (found.size() > 64) {
-			found = new ArrayList<>(found.subList(0, 64));
+		int maxRes = ModConfig.get().finderMaxCachedTargets;
+		if (found.size() > maxRes) {
+			found = new ArrayList<>(found.subList(0, maxRes));
 		}
 		cachedPositions = found;
 	}
 
 	public static int getColor() {
-		return switch (targetKey) {
-			case "diamond" -> 0xEE33EEFF;
-			case "iron" -> 0xEED8AF93;
-			case "coal" -> 0xEE666666;
-			case "gold" -> 0xEEFFD700;
-			case "emerald" -> 0xEE33FF66;
-			case "redstone" -> 0xEEFF3333;
-			case "lapis" -> 0xEE3366FF;
-			case "copper" -> 0xEEE07040;
-			case "debris" -> 0xEEB84A27;
-			default -> 0xEEFFFFFF;
-		};
+		return 0xFF38BDF8;
 	}
 
 	public static String summaryForContext() {
-		if (!hasTarget()) {
-			return "tidak ada scan aktif";
-		}
+		if (!hasTarget()) return "tidak ada scan aktif";
 		Minecraft mc = Minecraft.getInstance();
 		if (mc.player == null || cachedPositions.isEmpty()) {
-			return targetKey + " tidak ditemukan dalam radius 24 blok";
+			return targetKey + " tidak ditemukan di chunk terdekat";
 		}
-		BlockPos playerPos = mc.player.blockPosition();
-		StringBuilder sb = new StringBuilder(targetKey).append(" (").append(cachedPositions.size()).append(" ditemukan, terdekat: ");
-		int limit = Math.min(3, cachedPositions.size());
-		for (int i = 0; i < limit; i++) {
-			BlockPos p = cachedPositions.get(i);
-			double d = Math.sqrt(p.distSqr(playerPos));
-			if (i > 0) sb.append(", ");
-			sb.append(p.getX()).append(",").append(p.getY()).append(",").append(p.getZ())
-					.append(String.format(" (%.0fm)", d));
-		}
-		sb.append(")");
-		return sb.toString();
+		BlockPos p = cachedPositions.get(0);
+		double d = Math.sqrt(p.distSqr(mc.player.blockPosition()));
+		return String.format("%s (%d ditemukan, terdekat %d,%d,%d %.0fm)",
+				targetKey, cachedPositions.size(), p.getX(), p.getY(), p.getZ(), d);
 	}
 
 	private static Set<Block> blocksForKey(String key) {
 		return switch (key) {
-			case "diamond" -> Set.of(Blocks.DIAMOND_ORE, Blocks.DEEPSLATE_DIAMOND_ORE);
-			case "iron" -> Set.of(Blocks.IRON_ORE, Blocks.DEEPSLATE_IRON_ORE);
-			case "coal" -> Set.of(Blocks.COAL_ORE, Blocks.DEEPSLATE_COAL_ORE);
-			case "gold" -> Set.of(Blocks.GOLD_ORE, Blocks.DEEPSLATE_GOLD_ORE, Blocks.NETHER_GOLD_ORE);
-			case "emerald" -> Set.of(Blocks.EMERALD_ORE, Blocks.DEEPSLATE_EMERALD_ORE);
-			case "redstone" -> Set.of(Blocks.REDSTONE_ORE, Blocks.DEEPSLATE_REDSTONE_ORE);
-			case "lapis" -> Set.of(Blocks.LAPIS_ORE, Blocks.DEEPSLATE_LAPIS_ORE);
-			case "copper" -> Set.of(Blocks.COPPER_ORE, Blocks.DEEPSLATE_COPPER_ORE);
-			case "debris" -> Set.of(Blocks.ANCIENT_DEBRIS);
-			default -> Set.of();
+			case "diamond", "diamond_ore" -> Set.of(Blocks.DIAMOND_ORE, Blocks.DEEPSLATE_DIAMOND_ORE);
+			case "diamond_block" -> Set.of(Blocks.DIAMOND_BLOCK);
+			case "iron", "iron_ore" -> Set.of(Blocks.IRON_ORE, Blocks.DEEPSLATE_IRON_ORE);
+			case "coal", "coal_ore" -> Set.of(Blocks.COAL_ORE, Blocks.DEEPSLATE_COAL_ORE);
+			case "gold", "gold_ore" -> Set.of(Blocks.GOLD_ORE, Blocks.DEEPSLATE_GOLD_ORE, Blocks.NETHER_GOLD_ORE);
+			case "emerald", "emerald_ore" -> Set.of(Blocks.EMERALD_ORE, Blocks.DEEPSLATE_EMERALD_ORE);
+			case "redstone", "redstone_ore" -> Set.of(Blocks.REDSTONE_ORE, Blocks.DEEPSLATE_REDSTONE_ORE);
+			case "lapis", "lapis_ore" -> Set.of(Blocks.LAPIS_ORE, Blocks.DEEPSLATE_LAPIS_ORE);
+			case "copper", "copper_ore" -> Set.of(Blocks.COPPER_ORE, Blocks.DEEPSLATE_COPPER_ORE);
+			case "netherite", "debris", "ancient_debris" -> Set.of(Blocks.ANCIENT_DEBRIS);
+			default -> {
+				Set<Block> custom = new HashSet<>();
+				try {
+					Identifier id = key.contains(":") ? Identifier.parse(key) : Identifier.withDefaultNamespace(key);
+					BuiltInRegistries.BLOCK.get(id).ifPresent(h -> {
+						if (h.value() != Blocks.AIR) custom.add(h.value());
+					});
+				} catch (Exception ignored) {
+				}
+				yield custom;
+			}
 		};
 	}
 }

@@ -1,0 +1,94 @@
+{
+  "id": "cliffside_terrace_house_11x9",
+  "name": "Cliffside Terrace House",
+  "category": "MODERN",
+  "license": "CC0",
+  "dimensions": {
+    "x": 11,
+    "y": 6,
+    "z": 9
+  },
+  "tags": [
+    "tebing",
+    "cliff",
+    "balkon",
+    "terrace",
+    "modern"
+  ],
+  "palette": {
+    "F": "minecraft:stone_bricks",
+    "W": "minecraft:white_terracotta",
+    "C": "minecraft:spruce_log",
+    "G": "minecraft:glass_pane",
+    "R": "minecraft:spruce_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF",
+      "FFFFFFFFFFF"
+    ],
+    [
+      "CWWWW.WWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "WL........W",
+      "CWWWWWWWWWC"
+    ],
+    [
+      "CWWWW.WWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "G.........G",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "CWWWWGWWWWC"
+    ],
+    [
+      "CWWWWWWWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "CWWWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWWWC",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "W.........W",
+      "CWWWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR",
+      "RRRRRRRRRRR"
+    ]
+  ]
+}

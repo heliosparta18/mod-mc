@@ -1,0 +1,87 @@
+{
+  "id": "birch_cozy_house_8x8",
+  "name": "Birch Cozy House",
+  "category": "STARTER",
+  "license": "CC0",
+  "dimensions": {
+    "x": 8,
+    "y": 6,
+    "z": 8
+  },
+  "tags": [
+    "birch",
+    "cozy",
+    "rumah",
+    "terang"
+  ],
+  "palette": {
+    "F": "minecraft:stone_bricks",
+    "W": "minecraft:birch_planks",
+    "C": "minecraft:birch_log",
+    "G": "minecraft:glass_pane",
+    "R": "minecraft:birch_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFF",
+      "FFFFFFFF",
+      "FFFFFFFF",
+      "FFFFFFFF",
+      "FFFFFFFF",
+      "FFFFFFFF",
+      "FFFFFFFF",
+      "FFFFFFFF"
+    ],
+    [
+      "CWWW.WWC",
+      "W......W",
+      "W......W",
+      "W......W",
+      "W......W",
+      "W......W",
+      "WL.....W",
+      "CWWWWWWC"
+    ],
+    [
+      "CWWW.WWC",
+      "W......W",
+      "W......W",
+      "W......W",
+      "G......G",
+      "W......W",
+      "W......W",
+      "CWWWGWWC"
+    ],
+    [
+      "CWWWWWWC",
+      "W......W",
+      "W......W",
+      "W......W",
+      "W......W",
+      "W......W",
+      "W......W",
+      "CWWWWWWC"
+    ],
+    [
+      "RRRRRRRR",
+      "RRRRRRRR",
+      "RRRRRRRR",
+      "RRRRRRRR",
+      "RRRRRRRR",
+      "RRRRRRRR",
+      "RRRRRRRR",
+      "RRRRRRRR"
+    ],
+    [
+      "........",
+      ".RRRRRR.",
+      ".RRRRRR.",
+      ".RRRRRR.",
+      ".RRRRRR.",
+      ".RRRRRR.",
+      ".RRRRRR.",
+      "........"
+    ]
+  ]
+}

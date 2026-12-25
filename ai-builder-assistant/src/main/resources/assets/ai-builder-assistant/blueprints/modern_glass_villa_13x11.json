@@ -1,0 +1,119 @@
+{
+  "id": "modern_glass_villa_13x11",
+  "name": "Modern Glass Villa",
+  "category": "MODERN",
+  "license": "CC0",
+  "dimensions": {
+    "x": 13,
+    "y": 7,
+    "z": 11
+  },
+  "tags": [
+    "villa",
+    "modern",
+    "kaca",
+    "mewah",
+    "2 lantai"
+  ],
+  "palette": {
+    "F": "minecraft:polished_deepslate",
+    "W": "minecraft:white_concrete",
+    "C": "minecraft:gray_concrete",
+    "G": "minecraft:light_blue_stained_glass",
+    "R": "minecraft:smooth_quartz_slab",
+    "L": "minecraft:sea_lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF",
+      "FFFFFFFFFFFFF"
+    ],
+    [
+      "CWWWWW.WWWWWC",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "WL..........W",
+      "CWWWWWWWWWWWC"
+    ],
+    [
+      "CWWWWW.WWWWWC",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "G...........G",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "CWWWWWGWWWWWC"
+    ],
+    [
+      "CWWWWWWWWWWWC",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "CWWWWWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWWWWWC",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "CWWWWWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWWWWWC",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "W...........W",
+      "CWWWWWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR",
+      "RRRRRRRRRRRRR"
+    ]
+  ]
+}

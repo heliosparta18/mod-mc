@@ -1,11 +1,18 @@
 package com.aibuilder.command;
 
 import com.aibuilder.AiBuilderClient;
+import com.aibuilder.ai.AssistantRouter;
 import com.aibuilder.ai.ChatMemory;
-import com.aibuilder.ai.GeminiClient;
 import com.aibuilder.blueprint.Blueprint;
+import com.aibuilder.blueprint.BlueprintExporter;
 import com.aibuilder.blueprint.BlueprintManager;
+import com.aibuilder.blueprint.BlueprintRegistry;
+import com.aibuilder.blueprint.UndoManager;
 import com.aibuilder.config.ModConfig;
+import com.aibuilder.hud.ClarityDashboardScreen;
+import com.aibuilder.hud.MiningHudOverlay;
+import com.aibuilder.hud.UiSounds;
+import com.aibuilder.render.HologramRenderer;
 import com.aibuilder.render.OreScanner;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -45,39 +52,156 @@ public final class AiCommands {
 						ctx.getSource().sendFeedback(Component.literal("§e[AI] Mode Chat AI: §fOFF"));
 						return 1;
 					}))
+					.then(ClientCommandManager.literal("panel").executes(ctx -> {
+						Minecraft mc = Minecraft.getInstance();
+						mc.execute(() -> mc.setScreen(new ClarityDashboardScreen(ClarityDashboardScreen.Section.CHAT)));
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("settings").executes(ctx -> {
+						Minecraft mc = Minecraft.getInstance();
+						mc.execute(() -> mc.setScreen(new ClarityDashboardScreen(ClarityDashboardScreen.Section.SETTINGS)));
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("blueprint").executes(ctx -> {
+						Minecraft mc = Minecraft.getInstance();
+						mc.execute(() -> mc.setScreen(new ClarityDashboardScreen(ClarityDashboardScreen.Section.BLUEPRINT)));
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("finder").executes(ctx -> {
+						Minecraft mc = Minecraft.getInstance();
+						mc.execute(() -> mc.setScreen(new ClarityDashboardScreen(ClarityDashboardScreen.Section.FINDER)));
+						return 1;
+					}))
 					.then(ClientCommandManager.literal("reset").executes(ctx -> {
 						if (!checkSingleplayer(ctx.getSource())) return 0;
-						GeminiClient.cancelActive();
 						ChatMemory.get().clear();
 						ctx.getSource().sendFeedback(Component.literal("§e[AI] Memori percakapan direset."));
 						return 1;
 					}))
-					.then(ClientCommandManager.literal("model")
-							.then(ClientCommandManager.argument("nama_model", StringArgumentType.word()).executes(ctx -> {
-								if (!checkSingleplayer(ctx.getSource())) return 0;
-								String model = StringArgumentType.getString(ctx, "nama_model");
-								ModConfig cfg = ModConfig.get();
-								cfg.geminiModel = model;
-								cfg.save();
-								ctx.getSource().sendFeedback(Component.literal("§a[AI] Model diubah ke: §f" + model));
-								return 1;
-							})))
 					.then(ClientCommandManager.literal("status").executes(ctx -> {
-						if (!checkSingleplayer(ctx.getSource())) return 0;
 						ModConfig cfg = ModConfig.get();
-						boolean hasKey = cfg.geminiApiKey != null && !cfg.geminiApiKey.isBlank();
-						int histCount = ChatMemory.get().snapshot().size();
+						boolean sp = ModConfig.isSingleplayerAllowed();
 						ctx.getSource().sendFeedback(Component.literal(
-								"§b[AI Status] Model: §f" + cfg.geminiModel
-										+ " §7| API Key: " + (hasKey ? "§aTerisi" : "§cKosong")
-										+ " §7| Memori: §f" + histCount + "/" + cfg.maxHistoryMessages
-										+ " §7| Status: " + (GeminiClient.isBusy() ? "§eBerpikir" : "§aSiap")));
+								"§b[AI Status] Mode: §fHybrid (Local + Proxy)"
+										+ " §7| Singleplayer: " + (sp ? "§aAktif" : "§eMultiplayer (Hologram/Sensor Nonaktif)")));
 						return 1;
 					}))
+					.then(ClientCommandManager.literal("clear").executes(ctx -> {
+						if (!checkSingleplayer(ctx.getSource())) return 0;
+						OreScanner.clear();
+						BlueprintManager.clear();
+						HologramRenderer.resetCircuitBreaker();
+						ctx.getSource().sendFeedback(Component.literal("§e[AI] Finder & hologram dibersihkan."));
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("panic").executes(ctx -> {
+						HologramRenderer.panicReset();
+						ctx.getSource().sendFeedback(Component.literal("§e[AI] Panic Reset: overlay dimatikan & renderer direset."));
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("undo").executes(ctx -> {
+						if (!checkSingleplayer(ctx.getSource())) return 0;
+						String label = UndoManager.undo();
+						ctx.getSource().sendFeedback(Component.literal(label != null
+								? "§e[AI] Undo: §f" + label : "§7[AI] Tidak ada aksi untuk di-undo."));
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("reload").executes(ctx -> {
+						BlueprintRegistry.reload();
+						ModConfig.load();
+						ctx.getSource().sendFeedback(Component.literal("§a[AI] Blueprint custom & config dimuat ulang."));
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("l+").executes(ctx -> {
+						if (!checkSingleplayer(ctx.getSource())) return 0;
+						int l = BlueprintManager.nextLayer();
+						ctx.getSource().sendFeedback(Component.literal("§a[AI] Layer Y: §f" + l));
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("l-").executes(ctx -> {
+						if (!checkSingleplayer(ctx.getSource())) return 0;
+						int l = BlueprintManager.prevLayer();
+						ctx.getSource().sendFeedback(Component.literal("§a[AI] Layer Y: §f" + l));
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("r").executes(ctx -> {
+						if (!checkSingleplayer(ctx.getSource())) return 0;
+						int rot = BlueprintManager.rotate90();
+						ctx.getSource().sendFeedback(Component.literal("§a[AI] Rotasi: §f" + rot + "°"));
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("mat").executes(ctx -> {
+						if (!checkSingleplayer(ctx.getSource())) return 0;
+						if (BlueprintManager.getActive() == null) {
+							ctx.getSource().sendError(Component.literal("Belum ada blueprint aktif."));
+							return 0;
+						}
+						for (var m : BlueprintManager.calculateMaterials()) {
+							String c = m.missing() == 0 ? "§a" : "§c";
+							ctx.getSource().sendFeedback(Component.literal(c + m.displayName() + " §7" + m.owned() + "/" + m.required() + " (" + c + "-" + m.missing() + "§7)"));
+						}
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("pos1").executes(ctx -> {
+						if (!checkSingleplayer(ctx.getSource())) return 0;
+						Minecraft mc = Minecraft.getInstance();
+						if (mc.player != null) {
+							BlockPos p = mc.player.blockPosition();
+							BlueprintExporter.setPos1(p);
+							ctx.getSource().sendFeedback(Component.literal("§a[AI] Pos1 diset ke §f" + p.toShortString()));
+						}
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("pos2").executes(ctx -> {
+						if (!checkSingleplayer(ctx.getSource())) return 0;
+						Minecraft mc = Minecraft.getInstance();
+						if (mc.player != null) {
+							BlockPos p = mc.player.blockPosition();
+							BlueprintExporter.setPos2(p);
+							ctx.getSource().sendFeedback(Component.literal("§a[AI] Pos2 diset ke §f" + p.toShortString()));
+						}
+						return 1;
+					}))
+					.then(ClientCommandManager.literal("save")
+							.then(ClientCommandManager.argument("nama", StringArgumentType.word()).executes(ctx -> {
+								if (!checkSingleplayer(ctx.getSource())) return 0;
+								String res = BlueprintExporter.saveFromWorld(Minecraft.getInstance(), StringArgumentType.getString(ctx, "nama"));
+								ctx.getSource().sendFeedback(Component.literal("§b[AI] §f" + res));
+								return 1;
+							})))
+					.then(ClientCommandManager.literal("f")
+							.then(ClientCommandManager.argument("block", StringArgumentType.word()).executes(ctx -> {
+								if (!checkSingleplayer(ctx.getSource())) return 0;
+								String target = StringArgumentType.getString(ctx, "block");
+								boolean ok = OreScanner.setTarget(target);
+								ctx.getSource().sendFeedback(Component.literal(ok
+										? "§b[Finder] Mencari §f" + OreScanner.getTargetKey() + " §7(" + OreScanner.getCachedPositions().size() + " terdeteksi)"
+										: "§e[Finder] Target tidak valid atau dibersihkan."));
+								return ok ? 1 : 0;
+							})))
+					.then(ClientCommandManager.literal("find")
+							.then(ClientCommandManager.argument("block", StringArgumentType.word()).executes(ctx -> {
+								if (!checkSingleplayer(ctx.getSource())) return 0;
+								String target = StringArgumentType.getString(ctx, "block");
+								boolean ok = OreScanner.setTarget(target);
+								ctx.getSource().sendFeedback(Component.literal(ok
+										? "§b[Finder] Mencari §f" + OreScanner.getTargetKey() + " §7(" + OreScanner.getCachedPositions().size() + " terdeteksi)"
+										: "§e[Finder] Target tidak valid atau dibersihkan."));
+								return ok ? 1 : 0;
+							})))
 					.then(ClientCommandManager.argument("pesan", StringArgumentType.greedyString()).executes(ctx -> {
 						if (!checkSingleplayer(ctx.getSource())) return 0;
 						String msg = StringArgumentType.getString(ctx, "pesan");
-						GeminiClient.askAsync(msg);
+						ChatMemory.get().add("USER", msg, "USER", null);
+						UiSounds.playSend();
+						AssistantRouter.handleInput(msg).thenAccept(res -> {
+							Minecraft mc = Minecraft.getInstance();
+							mc.execute(() -> {
+								ChatMemory.get().add(res.fromCloud() ? "AI_CLOUD" : "AI_LOCAL", res.text(), res.sourceTag(), res.blueprintId());
+								UiSounds.playReceive();
+								MiningHudOverlay.showToast(res.text());
+							});
+						});
 						return 1;
 					}))
 			);
@@ -183,9 +307,9 @@ public final class AiCommands {
 					.then(ClientCommandManager.literal("hud").executes(ctx -> {
 						if (!checkSingleplayer(ctx.getSource())) return 0;
 						ModConfig cfg = ModConfig.get();
-						cfg.showMiningHelper = !cfg.showMiningHelper;
+						cfg.enableMiningGuide = !cfg.enableMiningGuide;
 						cfg.save();
-						ctx.getSource().sendFeedback(Component.literal("§a[AI Mine] HUD: §f" + (cfg.showMiningHelper ? "ON" : "OFF")));
+						ctx.getSource().sendFeedback(Component.literal("§a[AI Mine] HUD: §f" + (cfg.enableMiningGuide ? "ON" : "OFF")));
 						return 1;
 					}))
 					.then(ClientCommandManager.literal("find")

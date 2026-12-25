@@ -1,30 +1,32 @@
 package com.aibuilder;
 
+import com.aibuilder.ai.AssistantRouter;
 import com.aibuilder.ai.ChatMemory;
-import com.aibuilder.ai.GeminiClient;
 import com.aibuilder.blueprint.BlueprintManager;
+import com.aibuilder.blueprint.BlueprintRegistry;
+import com.aibuilder.blueprint.UndoManager;
 import com.aibuilder.command.AiCommands;
+import com.aibuilder.config.DashboardData;
 import com.aibuilder.config.ModConfig;
+import com.aibuilder.config.WorldStorageManager;
+import com.aibuilder.hud.ClarityDashboardScreen;
 import com.aibuilder.hud.MiningHudOverlay;
+import com.aibuilder.hud.ModKeybinds;
+import com.aibuilder.hud.ProactiveNotifier;
+import com.aibuilder.hud.UiSounds;
+import com.aibuilder.render.AutoPickBlockHandler;
 import com.aibuilder.render.HologramRenderer;
 import com.aibuilder.render.OreScanner;
-import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
-import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents;
-import net.minecraft.client.KeyMapping;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
-import org.lwjgl.glfw.GLFW;
 
 public class AiBuilderClient implements ClientModInitializer {
-	private static KeyMapping toggleHologramKey;
-	private static KeyMapping anchorLookKey;
 	private static int tickCounter = 0;
 	private static boolean aiChatMode = false;
 
@@ -44,43 +46,73 @@ public class AiBuilderClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		ModConfig.get();
+		BlueprintRegistry.init();
 		BlueprintManager.ensurePresets();
 		ChatMemory.get().load();
 
 		HologramRenderer.register();
+		AutoPickBlockHandler.register();
 		MiningHudOverlay.register();
 		AiCommands.register();
-
-		KeyMapping.Category category = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("aibuilder", "general"));
-		toggleHologramKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
-				"key.aibuilder.toggle_hologram", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_H, category));
-		anchorLookKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
-				"key.aibuilder.anchor_look", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_J, category));
+		ModKeybinds.register();
 
 		ClientSendMessageEvents.ALLOW_CHAT.register(message -> {
 			if (aiChatMode && ModConfig.isSingleplayerAllowed()) {
-				GeminiClient.askAsync(message);
+				net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getInstance();
+				ChatMemory.get().add("USER", message, "USER", null);
+				UiSounds.playSend();
+				AssistantRouter.handleInput(message).thenAccept(res -> {
+					if (mc.player != null) {
+						mc.execute(() -> {
+							ChatMemory.get().add(res.fromCloud() ? "AI_CLOUD" : "AI_LOCAL", res.text(), res.sourceTag(), res.blueprintId());
+							UiSounds.playReceive();
+							MiningHudOverlay.showToast(res.text());
+						});
+					}
+				});
 				return false;
 			}
 			return true;
 		});
 
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+			if (mc.level == null) {
+				if (!WorldStorageManager.getCurrentWorldId().isEmpty()) {
+					WorldStorageManager.resetWorldId();
+					OreScanner.clear();
+					BlueprintManager.unloadInMemory();
+				}
+			} else if (WorldStorageManager.syncWorldIfChanged()) {
+				ChatMemory.get().load();
+				BlueprintManager.loadPinnedFromWorld();
+				DashboardData.loadNotes();
+			}
+			while (ModKeybinds.openPanel.consumeClick()) {
+				if (mc.screen instanceof ClarityDashboardScreen) {
+					mc.screen.onClose();
+				} else if (mc.screen == null) {
+					mc.setScreen(new ClarityDashboardScreen(ClarityDashboardScreen.Section.CHAT));
+				}
+			}
 			if (!ModConfig.isSingleplayerAllowed()) {
 				aiChatMode = false;
 				OreScanner.clear();
-				if (GeminiClient.isBusy()) {
-					GeminiClient.cancelActive();
-				}
 				return;
 			}
-			while (toggleHologramKey.consumeClick()) {
+			while (ModKeybinds.undoAction.consumeClick()) {
+				String undone = UndoManager.undo();
+				if (mc.player != null) {
+					mc.player.displayClientMessage(Component.literal(undone != null
+							? "§e[AI Builder] Undo: §f" + undone : "§7[AI Builder] Tidak ada aksi untuk di-undo."), true);
+				}
+			}
+			while (ModKeybinds.toggleHologram.consumeClick()) {
 				boolean vis = BlueprintManager.toggleVisible();
 				if (mc.player != null) {
 					mc.player.displayClientMessage(Component.literal("§a[AI Builder] Hologram: §f" + (vis ? "ON" : "OFF")), true);
 				}
 			}
-			while (anchorLookKey.consumeClick()) {
+			while (ModKeybinds.anchorLook.consumeClick()) {
 				if (BlueprintManager.getActive() != null && mc.player != null) {
 					BlockPos target;
 					if (mc.hitResult instanceof BlockHitResult bhr && bhr.getType() == HitResult.Type.BLOCK) {
@@ -92,18 +124,41 @@ public class AiBuilderClient implements ClientModInitializer {
 					mc.player.displayClientMessage(Component.literal("§a[AI Builder] Anchor dipindah ke §f" + target.toShortString()), true);
 				}
 			}
+			while (ModKeybinds.rotateBlueprint.consumeClick()) {
+				if (BlueprintManager.getActive() != null && mc.player != null) {
+					int rot = BlueprintManager.rotate90();
+					mc.player.displayClientMessage(Component.literal("§a[AI Builder] Rotasi: §f" + rot + "°"), true);
+				}
+			}
+			while (ModKeybinds.layerNext.consumeClick()) {
+				if (BlueprintManager.getActive() != null && mc.player != null) {
+					int l = BlueprintManager.nextLayer();
+					mc.player.displayClientMessage(Component.literal("§a[AI Builder] Layer Y: §f" + l), true);
+				}
+			}
+			while (ModKeybinds.layerPrev.consumeClick()) {
+				if (BlueprintManager.getActive() != null && mc.player != null) {
+					int l = BlueprintManager.prevLayer();
+					mc.player.displayClientMessage(Component.literal("§a[AI Builder] Layer Y: §f" + l), true);
+				}
+			}
+			if (OreScanner.hasTarget()) {
+				OreScanner.tickCheck();
+			}
 			tickCounter++;
 			if (tickCounter >= 15) {
 				tickCounter = 0;
 				if (BlueprintManager.getActive() != null) {
 					BlueprintManager.updateProgress();
 				}
-				if (OreScanner.hasTarget()) {
-					OreScanner.scanNow();
-				}
+				DashboardData.tickTimers();
+				ProactiveNotifier.tick(mc);
 			}
 		});
 
-		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> GeminiClient.shutdown());
+		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> {
+			com.aibuilder.ai.CloudProxyClient.shutdown();
+			ChatMemory.shutdown();
+		});
 	}
 }

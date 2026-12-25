@@ -1,0 +1,93 @@
+{
+  "id": "japanese_tea_house_9x9",
+  "name": "Japanese Tea House",
+  "category": "JAPANESE",
+  "license": "CC0",
+  "dimensions": {
+    "x": 9,
+    "y": 6,
+    "z": 9
+  },
+  "tags": [
+    "jepang",
+    "tea house",
+    "teh",
+    "japanese"
+  ],
+  "palette": {
+    "F": "minecraft:bamboo_planks",
+    "W": "minecraft:white_wool",
+    "C": "minecraft:dark_oak_log",
+    "G": "minecraft:glass_pane",
+    "R": "minecraft:dark_oak_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF"
+    ],
+    [
+      "CWWW.WWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "WL......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWW.WWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "G.......G",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWGWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR"
+    ],
+    [
+      ".........",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      "........."
+    ]
+  ]
+}
