@@ -137,7 +137,7 @@ public final class ClarityColorWheelWidget implements AutoCloseable {
 			drawDottedLine(g, p0[0], p0[1], p1[0], p1[1], ClarityTheme.withAlpha(0x77FFFFFF, alpha));
 		}
 
-		// Render pucks (A, B only)
+		// Render ROUND glass orb pucks (A, B only) using circular rounded rects
 		String[] labels = { "A", "B" };
 		for (int i = 0; i < clampedStops; i++) {
 			float[] p = argbToWheelXY(stopsArgb[i], cx, cy, innerR);
@@ -146,11 +146,19 @@ public final class ClarityColorWheelWidget implements AutoCloseable {
 			boolean isAct = i == activeStop;
 			boolean hov = Math.hypot(mx - px, my - py) <= 8.0;
 			int r = (isAct || hov) ? 5 : 4;
-			// Outer glow/ring
-			g.fill(px - r - 1, py - r - 1, px + r + 1, py + r + 1,
-					ClarityTheme.withAlpha(isAct ? 0xFFFFFFFF : 0xAAFFFFFF, alpha));
-			g.fill(px - r, py - r, px + r, py + r,
-					ClarityTheme.withAlpha(0xFF000000 | (stopsArgb[i] & 0x00FFFFFF), alpha));
+			int d = r * 2;
+			if (isAct) {
+				// Subtle outer glow ring on active orb
+				com.daffacandi.claritystream.client.render.GlassRenderer.renderGlassPanelWithColor(
+						g, px - r - 2, py - r - 2, d + 4, d + 4, r + 2.0f,
+						ClarityTheme.withAlpha(0x66FFFFFF, alpha), 0.0f);
+			}
+			com.daffacandi.claritystream.client.render.GlassRenderer.renderGlassPanelWithColor(
+					g, px - r - 1, py - r - 1, d + 2, d + 2, r + 1.0f,
+					ClarityTheme.withAlpha(isAct ? 0xFFFFFFFF : 0xCCFFFFFF, alpha), 0.0f);
+			com.daffacandi.claritystream.client.render.GlassRenderer.renderGlassPanelWithColor(
+					g, px - r, py - r, d, d, (float) r,
+					ClarityTheme.withAlpha(0xFF000000 | (stopsArgb[i] & 0x00FFFFFF), alpha), 0.0f);
 			if (clampedStops > 1) {
 				g.drawString(font, labels[i], px + r + 2, py - 4, ClarityTheme.withAlpha(isAct ? 0xFFFFFFFF : 0xFFCBD5E1, alpha), true);
 			}
@@ -173,14 +181,29 @@ public final class ClarityColorWheelWidget implements AutoCloseable {
 		int knobX = x + Math.round(activeHsv[2] * (size - 2));
 		g.fill(knobX - 1, barY - 1, knobX + 2, barY + barH + 1, ClarityTheme.withAlpha(0xFFFFFFFF, alpha));
 
-		// Compact HEX readout under slider
-		String hex = String.format("#%06X", stopsArgb[activeStop] & 0x00FFFFFF);
-		String prefix = clampedStops > 1 ? labels[activeStop] + " " : "";
-		g.drawString(font, prefix + hex, x + (size - font.width(prefix + hex)) / 2, barY + 9,
-				ClarityTheme.withAlpha(0xFFE2E8F0, alpha), false);
+		// Compact color chips for BOTH A & B under slider (click chip to select stop)
+		String hexA = String.format("#%06X", stopsArgb[0] & 0x00FFFFFF);
+		if (clampedStops == 1) {
+			g.drawString(font, "A " + hexA, x + (size - font.width("A " + hexA)) / 2, barY + 9,
+					ClarityTheme.withAlpha(0xFFE2E8F0, alpha), false);
+		} else {
+			String chipA = "A:" + hexA.substring(1, 5);
+			String chipB = "B:" + String.format("%06X", stopsArgb[1] & 0x00FFFFFF).substring(0, 4);
+			int halfW = (size - 2) / 2;
+			int chipY = barY + 8;
+			g.fill(x, chipY, x + halfW, chipY + 10, activeStop == 0 ? 0x44FFFFFF : 0x1AFFFFFF);
+			g.fill(x + 2, chipY + 2, x + 6, chipY + 8, 0xFF000000 | (stopsArgb[0] & 0x00FFFFFF));
+			g.drawString(font, chipA, x + 8, chipY + 1, activeStop == 0 ? 0xFFFFFFFF : 0xFF94A3B8, false);
+
+			int bx = x + halfW + 2;
+			g.fill(bx, chipY, bx + halfW, chipY + 10, activeStop == 1 ? 0x44FFFFFF : 0x1AFFFFFF);
+			g.fill(bx + 2, chipY + 2, bx + 6, chipY + 8, 0xFF000000 | (stopsArgb[1] & 0x00FFFFFF));
+			g.drawString(font, chipB, bx + 8, chipY + 1, activeStop == 1 ? 0xFFFFFFFF : 0xFF94A3B8, false);
+		}
 
 		// Tooltip during active drag
 		if (draggingStop >= 0) {
+			String hex = String.format("#%06X", stopsArgb[activeStop] & 0x00FFFFFF);
 			int tw = font.width(hex) + 6;
 			int tx = Math.max(4, mx - tw / 2);
 			int ty = Math.max(4, my - 14);
@@ -192,7 +215,14 @@ public final class ClarityColorWheelWidget implements AutoCloseable {
 	public boolean mouseClicked(double mx, double my, int x, int y, int size, int[] stopsArgb, int stopCount) {
 		int clampedStops = Math.max(1, Math.min(2, stopCount));
 		int barY = y + size + 5;
-		if (mx >= x && mx <= x + size && my >= barY - 2 && my <= barY + 9) {
+		// Click on color chip A or B directly under slider
+		if (clampedStops == 2 && my >= barY + 7 && my <= barY + 19 && mx >= x && mx <= x + size) {
+			int halfW = (size - 2) / 2;
+			activeStop = mx < x + halfW + 1 ? 0 : 1;
+			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+			return true;
+		}
+		if (mx >= x && mx <= x + size && my >= barY - 2 && my <= barY + 7) {
 			draggingValue = true;
 			applyValueAt(mx, x, size, stopsArgb);
 			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
