@@ -872,6 +872,14 @@ public final class MusicExpandedScreen extends Screen {
 			searching = false;
 			return;
 		}
+		if (q.startsWith("http://") || q.startsWith("https://")) {
+			searching = false;
+			activeTab = TabMode.ONLINE;
+			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
+			hybrid.playUrlDirect(q);
+			return;
+		}
+		MusicConfig.get().addSearchHistory(q);
 		final int token = ++searchSeq;
 		searching = true;
 		activeTab = TabMode.ONLINE;
@@ -984,6 +992,7 @@ public final class MusicExpandedScreen extends Screen {
 			int dropX = leftX + boxW + 3;
 			if (inside(mx, my, dropX, bodyY, dropW, 16)) {
 				isSourceDropdownOpen = !isSourceDropdownOpen;
+				BubbleSfxEngine.get().play(isSourceDropdownOpen ? BubbleSfxEngine.SoundType.POPUP_OPEN : BubbleSfxEngine.SoundType.POPUP_CLOSE);
 				return true;
 			}
 			if (inside(mx, my, leftX + leftW - qW, bodyY, qW, 16)) {
@@ -1417,13 +1426,15 @@ public final class MusicExpandedScreen extends Screen {
 					int plusX = leftX + leftW - 26;
 					int heartX = leftX + leftW - 13;
 					if (inside(mx, my, heartX, rowY, 13, ROW_H)) {
-						MusicConfig.get().toggleFavorite(new MusicConfig.SavedTrack(
+						boolean added = MusicConfig.get().toggleFavorite(new MusicConfig.SavedTrack(
 								clickedItem.id(), clickedItem.providerId(), clickedItem.badgeCode(), clickedItem.badgeColor(),
 								clickedItem.title(), clickedItem.artist(), clickedItem.url(), clickedItem.durationMs()));
+						BubbleSfxEngine.get().play(added ? BubbleSfxEngine.SoundType.SUCCESS : BubbleSfxEngine.SoundType.TOGGLE_OFF);
 						return true;
 					}
 					if (inside(mx, my, plusX, rowY, 13, ROW_H)) {
 						hybrid.addOnlineToQueue(clickedItem);
+						BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
 						lastQueuedFeedback = "+ Antrian: " + clickedItem.title();
 						queuedFeedbackUntilMs = System.currentTimeMillis() + 2000L;
 						return true;
@@ -1513,6 +1524,7 @@ public final class MusicExpandedScreen extends Screen {
 
 	private static void applyEqDrag(int index, double mx, int barX, int barW) {
 		float ratio = (float) Math.max(0.0, Math.min(1.0, (mx - barX) / barW));
+		BubbleSfxEngine.get().playSliderTick(ratio);
 		MusicConfig cfg = MusicConfig.get();
 		switch (index) {
 			case 0 -> cfg.eqBassDb = ratio * 24.0f - 12.0f;
@@ -1691,9 +1703,11 @@ public final class MusicExpandedScreen extends Screen {
 		renderWhitePill(g, x + half + 4, y + 94, half, 16, "Dim Menu: " + (cfg.dimInMenus ? "ON" : "OFF"),
 				inside(mx, my, x + half + 4, y + 94, half, 16), openAnim);
 
-		// Row 6: Performance Mode
-		renderWhitePill(g, x, y + 114, leftW, 16, "Performa: " + (cfg.performanceMode ? "Ultra (Ringan)" : "Normal"),
-				inside(mx, my, x, y + 114, leftW, 16), openAnim);
+		// Row 6: Performance Mode | Auto-Ducking
+		renderWhitePill(g, x, y + 114, half, 16, "Perf: " + (cfg.performanceMode ? "Ultra" : "Normal"),
+				inside(mx, my, x, y + 114, half, 16), openAnim);
+		renderWhitePill(g, x + half + 4, y + 114, half, 16, "Duck: " + (cfg.autoDucking ? "ON" : "OFF"),
+				inside(mx, my, x + half + 4, y + 114, half, 16), openAnim);
 	}
 
 	private void renderSettingsRightPanel(GuiGraphics g, int x, int y, int h, int mx, int my, int titleCol, int subCol) {
@@ -1796,9 +1810,16 @@ public final class MusicExpandedScreen extends Screen {
 			mCfg.save();
 			return true;
 		}
-		if (inside(mx, my, leftX, bodyY + 114, leftW, 16)) {
+		if (inside(mx, my, leftX, bodyY + 114, half, 16)) {
 			mCfg.performanceMode = !mCfg.performanceMode;
 			mCfg.save();
+			BubbleSfxEngine.get().play(mCfg.performanceMode ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
+			return true;
+		}
+		if (inside(mx, my, leftX + half + 4, bodyY + 114, half, 16)) {
+			mCfg.autoDucking = !mCfg.autoDucking;
+			mCfg.save();
+			BubbleSfxEngine.get().play(mCfg.autoDucking ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
 			return true;
 		}
 

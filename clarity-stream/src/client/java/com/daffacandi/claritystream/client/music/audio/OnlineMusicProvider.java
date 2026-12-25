@@ -110,8 +110,23 @@ public final class OnlineMusicProvider implements MusicProvider {
 		}
 	}
 
+	public void moveQueueItem(int index, int delta) {
+		int target = index + delta;
+		if (index < 0 || index >= queue.size() || target < 0 || target >= queue.size()) return;
+		SearchResult item = queue.remove(index);
+		queue.add(target, item);
+	}
+
 	public void clearQueue() {
 		queue.clear();
+	}
+
+	public void playUrlDirect(String rawUrl) {
+		if (rawUrl == null || rawUrl.isBlank()) return;
+		String trimmed = rawUrl.trim();
+		String id = "url_" + Integer.toHexString(trimmed.hashCode());
+		SearchResult item = new SearchResult(id, "yt", "URL", 0xFF38BDF8, trimmed, "Direct Stream", trimmed, 0L);
+		playDirectResult(item);
 	}
 
 	public void playQueueIndex(int index) {
@@ -190,6 +205,10 @@ public final class OnlineMusicProvider implements MusicProvider {
 		if (index < 0 || index >= results.size()) return;
 		this.currentIndex = index;
 		SearchResult item = results.get(index);
+		com.daffacandi.claritystream.client.music.core.MusicConfig.get().addPlayHistory(
+				new com.daffacandi.claritystream.client.music.core.MusicConfig.SavedTrack(
+						item.id(), item.providerId(), item.badgeCode(), item.badgeColor(),
+						item.title(), item.artist(), item.url(), item.durationMs()));
 		long seq = playSeq.incrementAndGet();
 		this.lastError = null;
 		this.errorExpiresAtMs = 0L;
@@ -432,13 +451,32 @@ public final class OnlineMusicProvider implements MusicProvider {
 
 	@Override
 	public void next() {
+		var cfg = com.daffacandi.claritystream.client.music.core.MusicConfig.get();
+		if (cfg.repeatMode == com.daffacandi.claritystream.client.music.core.MusicConfig.RepeatMode.ONE
+				&& currentIndex >= 0 && currentIndex < results.size()) {
+			playIndex(currentIndex);
+			return;
+		}
 		if (!queue.isEmpty()) {
 			SearchResult nextQueued = queue.remove(0);
 			playDirectResult(nextQueued);
 			return;
 		}
 		if (!results.isEmpty()) {
-			int next = (currentIndex + 1) % results.size();
+			if (cfg.shuffleEnabled && results.size() > 1) {
+				int pick = java.util.concurrent.ThreadLocalRandom.current().nextInt(results.size());
+				if (pick == currentIndex) pick = (pick + 1) % results.size();
+				playIndex(pick);
+				return;
+			}
+			int next = currentIndex + 1;
+			if (next >= results.size()) {
+				if (cfg.repeatMode == com.daffacandi.claritystream.client.music.core.MusicConfig.RepeatMode.ALL) {
+					next = 0;
+				} else {
+					return;
+				}
+			}
 			playIndex(next);
 		}
 	}

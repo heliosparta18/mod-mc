@@ -53,6 +53,37 @@ public final class MusicConfig {
 	public boolean uiHoverSfx = false;
 	public float uiSfxVolume = 0.65f;
 	public boolean autoHideDisconnectedChat = true;
+	public boolean autoDucking = true;
+	public boolean chatSongRequestEnabled = false;
+	public boolean shuffleEnabled = false;
+	public RepeatMode repeatMode = RepeatMode.OFF;
+	public String eqPreset = "Flat";
+	public java.util.List<String> searchHistory = new java.util.ArrayList<>();
+	public java.util.List<SavedTrack> playHistory = new java.util.ArrayList<>();
+
+	public enum RepeatMode {
+		OFF, ALL, ONE
+	}
+
+	public void addSearchHistory(String query) {
+		if (query == null) return;
+		String clean = query.trim();
+		if (clean.isEmpty()) return;
+		if (searchHistory == null) searchHistory = new java.util.ArrayList<>();
+		searchHistory.removeIf(s -> s != null && s.equalsIgnoreCase(clean));
+		searchHistory.add(0, clean);
+		while (searchHistory.size() > 10) searchHistory.remove(searchHistory.size() - 1);
+		save();
+	}
+
+	public void addPlayHistory(SavedTrack track) {
+		if (track == null || track.id == null || track.id.isBlank()) return;
+		if (playHistory == null) playHistory = new java.util.ArrayList<>();
+		playHistory.removeIf(t -> t != null && track.id.equals(t.id));
+		playHistory.add(0, track);
+		while (playHistory.size() > 50) playHistory.remove(playHistory.size() - 1);
+		save();
+	}
 
 	// Saved favorite tracks (persistent across sessions)
 	public java.util.List<SavedTrack> favorites = new java.util.ArrayList<>();
@@ -304,5 +335,9 @@ public final class MusicConfig {
 			resolverApiKey = "";
 		}
 		uiSfxVolume = Math.max(0.0f, Math.min(1.0f, uiSfxVolume));
+		if (repeatMode == null) repeatMode = RepeatMode.OFF;
+		if (eqPreset == null || eqPreset.isBlank()) eqPreset = "Flat";
+		if (searchHistory == null) searchHistory = new java.util.ArrayList<>();
+		if (playHistory == null) playHistory = new java.util.ArrayList<>();
 	}
 }

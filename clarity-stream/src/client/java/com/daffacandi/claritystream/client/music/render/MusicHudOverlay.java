@@ -187,7 +187,8 @@ public final class MusicHudOverlay {
 			case TOP_RIGHT -> Math.max(12, screenW - pillW - 12);
 			case TOP_CENTER -> (screenW - pillW) / 2;
 		};
-		int py = Math.max(4, Math.min(160, musicCfg.lyricOffsetY));
+		int safeMinY = musicCfg.lyricAnchor == MusicConfig.LyricAnchor.TOP_CENTER ? 34 : 4;
+		int py = Math.max(safeMinY, Math.min(160, musicCfg.lyricOffsetY));
 
 		float beatPulse = musicCfg.lyricGlowBeat ? Math.min(1.0f, 0.35f + smoothedWaves[0] * 0.65f) : 0.45f;
 		int accentRgb;

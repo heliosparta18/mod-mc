@@ -116,6 +116,16 @@ public final class HybridMusicProvider implements MusicProvider {
 		online.removeFromQueue(index);
 	}
 
+	public void moveQueueItem(int index, int delta) {
+		online.moveQueueItem(index, delta);
+	}
+
+	public void playUrlDirect(String url) {
+		onlineActive = true;
+		local.pausePlayback();
+		online.playUrlDirect(url);
+	}
+
 	public void clearQueue() {
 		online.clearQueue();
 	}

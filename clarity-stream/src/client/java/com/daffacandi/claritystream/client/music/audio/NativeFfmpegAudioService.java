@@ -59,6 +59,7 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 	private final AtomicBoolean paused = new AtomicBoolean(false);
 	private final AtomicLong pendingSeekMs = new AtomicLong(-1L);
 	private volatile float volume = 0.75f;
+	private volatile float duckFactor = 1.0f;
 	private volatile long currentPosMs = 0L;
 	private volatile long totalDurationMs = 0L;
 	private volatile boolean playing = false;
@@ -302,6 +303,7 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 								buffering = false;
 								cb.onPlaying(totalDurationMs);
 							}
+							applyDspAndDucking(javaBuf, bytes);
 							cb.onWave(javaBuf, bytes);
 							line.write(javaBuf, 0, bytes);
 						}
@@ -341,6 +343,39 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 			if (codecCtx != null) avcodec.avcodec_free_context(codecCtx);
 			if (fmtCtx != null) avformat.avformat_close_input(fmtCtx);
 			if (opts != null) avutil.av_dict_free(opts);
+		}
+	}
+
+	private void applyDspAndDucking(byte[] pcm, int byteCount) {
+		var cfg = com.daffacandi.claritystream.client.music.core.MusicConfig.get();
+		boolean duckTarget = false;
+		if (cfg.autoDucking) {
+			var sb = com.daffacandi.claritystream.client.music.core.SociaBuzzManager.get();
+			duckTarget = sb.activeAlert() != null || !sb.activeMediaTitle().isEmpty();
+		}
+		float targetDuck = duckTarget ? 0.25f : 1.0f;
+		duckFactor += (targetDuck - duckFactor) * 0.15f;
+
+		float preamp = (float) Math.pow(10.0, cfg.preampDb / 20.0) * duckFactor;
+		float leftGain = (cfg.balance > 0.0f ? (1.0f - cfg.balance) : 1.0f) * preamp;
+		float rightGain = (cfg.balance < 0.0f ? (1.0f + cfg.balance) : 1.0f) * preamp;
+		if (Math.abs(leftGain - 1.0f) < 0.005f && Math.abs(rightGain - 1.0f) < 0.005f) {
+			return;
+		}
+		for (int i = 0; i + 3 < byteCount; i += 4) {
+			short ls = (short) ((pcm[i + 1] << 8) | (pcm[i] & 0xFF));
+			short rs = (short) ((pcm[i + 3] << 8) | (pcm[i + 2] & 0xFF));
+			float lf = ls / 32768.0f * leftGain;
+			float rf = rs / 32768.0f * rightGain;
+			// Soft-clipping tanh limiter prevents harsh distortion at high preamp/bass
+			if (Math.abs(lf) > 0.85f) lf = (float) Math.tanh(lf);
+			if (Math.abs(rf) > 0.85f) rf = (float) Math.tanh(rf);
+			short outL = (short) Math.max(-32767, Math.min(32767, Math.round(lf * 32767.0f)));
+			short outR = (short) Math.max(-32767, Math.min(32767, Math.round(rf * 32767.0f)));
+			pcm[i] = (byte) (outL & 0xFF);
+			pcm[i + 1] = (byte) ((outL >>> 8) & 0xFF);
+			pcm[i + 2] = (byte) (outR & 0xFF);
+			pcm[i + 3] = (byte) ((outR >>> 8) & 0xFF);
 		}
 	}
 
