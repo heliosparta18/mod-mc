@@ -49,7 +49,7 @@ public final class BubbleSfxEngine {
 		cache.put(SoundType.TAB, synthSweep(440, 1080, 0.070, 0.36, 0.026));
 		cache.put(SoundType.TOGGLE_ON, synthDouble(360, 780, 0.050, 0.035, 520, 1180, 0.055, 0.40));
 		cache.put(SoundType.TOGGLE_OFF, synthSweep(680, 320, 0.060, 0.34, 0.025));
-		cache.put(SoundType.HOVER, synthSweep(550, 720, 0.022, 0.16, 0.009));
+		cache.put(SoundType.HOVER, synthSweep(550, 720, 0.022, 0.12, 0.008));
 		cache.put(SoundType.POPUP_OPEN, synthSweep(320, 640, 0.055, 0.30, 0.022));
 		cache.put(SoundType.POPUP_CLOSE, synthSweep(580, 300, 0.050, 0.28, 0.020));
 		cache.put(SoundType.SUCCESS, synthDouble(520, 1040, 0.055, 0.030, 780, 1320, 0.065, 0.42));
@@ -65,11 +65,12 @@ public final class BubbleSfxEngine {
 		if (cfg == null || !cfg.uiBubbleSfx || cfg.uiSfxVolume <= 0.01f) return;
 		if (type == SoundType.HOVER && !cfg.uiHoverSfx) return;
 		long now = System.currentTimeMillis();
-		if (now - lastPlayMs < 35L) return;
+		long minGap = type == SoundType.HOVER ? 60L : 35L;
+		if (now - lastPlayMs < minGap) return;
 		lastPlayMs = now;
 		byte[] pcm = cache.get(type);
 		if (pcm == null) return;
-		float vol = cfg.uiSfxVolume * (type == SoundType.HOVER ? 0.55f : 1.0f);
+		float vol = cfg.uiSfxVolume * (type == SoundType.HOVER ? 0.14f : 1.0f);
 		float jitter = 0.96f + ThreadLocalRandom.current().nextFloat() * 0.08f;
 		exec.execute(() -> playPcm(resamplePitch(pcm, jitter), vol));
 	}

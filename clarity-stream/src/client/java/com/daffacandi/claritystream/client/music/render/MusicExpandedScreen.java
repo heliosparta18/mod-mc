@@ -71,6 +71,8 @@ public final class MusicExpandedScreen extends Screen {
 	private final UIAnimationEngine anim = new UIAnimationEngine();
 	private final UIAnimationEngine.SpringFloat springRailY = new UIAnimationEngine.SpringFloat(0f, 340f, 25f);
 	private boolean railSpringInit = false;
+	private int lastHoveredRailIdx = -1;
+	private long hoveredRailSinceMs = 0L;
 
 	private static final int[] LETTER_COLORS = {
 			0x00000000, 0xFFFFFFFF, 0xFFEF4444, 0xFFF97316, 0xFFFACC15, 0xFF4ADE80, 0xFF2DD4BF, 0xFF60A5FA,
@@ -237,15 +239,17 @@ public final class MusicExpandedScreen extends Screen {
 				ClarityTheme.withAlpha(closeHov ? ClarityTheme.DANGER : ClarityTheme.CARD_SURFACE, openAnim), 0.0f);
 		g.drawString(font, "×", closeBtnX + 5, py + 9, closeHov ? 0xFFFFFFFF : subColor, false);
 
-		// 2. Left Icon Rail with sliding vertical cyan accent pill (#38BDF8)
+		// 2. Left Icon Rail with dynamic spacing (ALL 8 icons fit inside rail) & sliding cyan pill
 		TabMode[] railModes = { TabMode.ONLINE, TabMode.LOCAL, TabMode.PLAYLIST, TabMode.AUDIO_EQ, TabMode.STYLE, TabMode.LIVE_CHAT, TabMode.SOCIABUZZ, TabMode.SETTINGS };
 		String[] railIcons = { "♪", "⌂", "♥", "≡", "✦", "✉", "★", "⚙" };
 		String[] railNames = { "Online Music", "Local Library", "Playlist & Favorit", "Equalizer", "Lyrics & Style", "Live Chat", "SociaBuzz", "Settings" };
+		int railSpacing = Math.max(20, Math.min(25, (PANEL_H - 54) / 7));
 		int[] railY = new int[railModes.length];
 		for (int ri = 0; ri < 7; ri++) {
-			railY[ri] = py + 16 + ri * 26;
+			railY[ri] = py + 12 + ri * railSpacing;
 		}
-		railY[7] = py + PANEL_H - 30; // Settings pinned to bottom
+		railY[7] = py + PANEL_H - 28; // Settings pinned cleanly at bottom
+		g.fill(px + 10, railY[7] - 5, px + railW - 10, railY[7] - 4, ClarityTheme.withAlpha(ClarityTheme.HAIRLINE_SOFT, openAnim));
 
 		int activeRailIdx = 0;
 		for (int ri = 0; ri < railModes.length; ri++) {
@@ -256,27 +260,38 @@ public final class MusicExpandedScreen extends Screen {
 			railSpringInit = true;
 		}
 		float rySpring = springRailY.step(railY[activeRailIdx], anim.dt());
-		// Sliding 3x18 vertical accent pill on left edge
-		g.fill(px + 2, Math.round(rySpring) + 2, px + 5, Math.round(rySpring) + 20, ClarityTheme.withAlpha(ClarityTheme.ACCENT, openAnim));
-		GlassRenderer.renderGlassPanelWithColor(g, px + 8, Math.round(rySpring), 26, 22, 8.0f,
+		g.fill(px + 2, Math.round(rySpring) + 2, px + 5, Math.round(rySpring) + 18, ClarityTheme.withAlpha(ClarityTheme.ACCENT, openAnim));
+		GlassRenderer.renderGlassPanelWithColor(g, px + 8, Math.round(rySpring), 26, 20, 7.0f,
 				ClarityTheme.withAlpha(ClarityTheme.ACCENT_SOFT, openAnim), 0.1f * openAnim);
 
-		String hoveredRailTip = null;
-		int hoveredRailY = 0;
+		int currentHoverIdx = -1;
+		boolean cursorInRail = mouseX >= px && mouseX <= px + railW && mouseY >= py && mouseY <= py + PANEL_H;
 		for (int ri = 0; ri < railModes.length; ri++) {
 			boolean sel = activeTab == railModes[ri];
-			boolean hov = inside(mouseX, mouseY, px + 6, railY[ri], 30, 22);
+			boolean hov = cursorInRail && inside(mouseX, mouseY, px + 6, railY[ri], 30, 20);
 			if (!sel && hov) {
-				GlassRenderer.renderGlassPanelWithColor(g, px + 8, railY[ri], 26, 22, 8.0f,
+				GlassRenderer.renderGlassPanelWithColor(g, px + 8, railY[ri], 26, 20, 7.0f,
 						ClarityTheme.withAlpha(ClarityTheme.CARD_HOVER, openAnim), 0.0f);
 			}
 			int iw = font.width(railIcons[ri]);
-			g.drawString(font, railIcons[ri], px + 8 + (26 - iw) / 2, railY[ri] + 7,
+			g.drawString(font, railIcons[ri], px + 8 + (26 - iw) / 2, railY[ri] + 6,
 					sel ? ClarityTheme.ACCENT : (hov ? ClarityTheme.TEXT_PRIMARY : ClarityTheme.TEXT_SECONDARY), false);
 			if (hov) {
-				hoveredRailTip = railNames[ri];
-				hoveredRailY = railY[ri] + 4;
+				currentHoverIdx = ri;
 			}
+		}
+		if (currentHoverIdx != lastHoveredRailIdx) {
+			lastHoveredRailIdx = currentHoverIdx;
+			hoveredRailSinceMs = System.currentTimeMillis();
+			if (currentHoverIdx >= 0) {
+				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.HOVER);
+			}
+		}
+		String hoveredRailTip = null;
+		int hoveredRailY = 0;
+		if (currentHoverIdx >= 0 && System.currentTimeMillis() - hoveredRailSinceMs >= 180L) {
+			hoveredRailTip = railNames[currentHoverIdx];
+			hoveredRailY = railY[currentHoverIdx] + 3;
 		}
 
 		if (activeTab == TabMode.AUDIO_EQ) {
@@ -575,14 +590,7 @@ public final class MusicExpandedScreen extends Screen {
 		g.drawString(font, "|<", prevX, ctrlY + 6, inside(mouseX, mouseY, prevX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor, false);
 		g.drawString(font, ">|", nextX, ctrlY + 6, inside(mouseX, mouseY, nextX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor, false);
 
-		// Render floating glass tooltip for hovered Left Icon Rail item
-		if (hoveredRailTip != null) {
-			int tw = font.width(hoveredRailTip) + 10;
-			int tx = px + railW + 4;
-			g.fill(tx, hoveredRailY, tx + tw, hoveredRailY + 14, 0xEE0D121D);
-			g.drawString(font, hoveredRailTip, tx + 5, hoveredRailY + 3, ClarityTheme.TEXT_PRIMARY, false);
-		}
-		// Render floating source dropdown last (highest z-order, solid dark-glass background)
+		// Render floating source dropdown (solid dark-glass background)
 		if (activeTab == TabMode.ONLINE && isSourceDropdownOpen) {
 			renderSourceDropdownPopup(g, leftX, bodyY, mouseX, mouseY, titleColor, subColor);
 		}
@@ -590,6 +598,15 @@ public final class MusicExpandedScreen extends Screen {
 		g.enableScissor(px, py, px + panelW, py + PANEL_H);
 		anim.renderRipples(g, openAnim);
 		g.disableScissor();
+		// Render floating solid dark-glass tooltip LAST (highest render order, zero bleed-through)
+		if (hoveredRailTip != null && !isSourceDropdownOpen) {
+			int tw = font.width(hoveredRailTip) + 12;
+			int tx = px + railW + 4;
+			int ty = Math.max(py + 4, Math.min(hoveredRailY, py + PANEL_H - 18));
+			g.fill(tx - 1, ty - 1, tx + tw + 1, ty + 15, 0x2EFFFFFF);
+			g.fill(tx, ty, tx + tw, ty + 14, 0xEB0B0F17);
+			g.drawString(font, hoveredRailTip, tx + 6, ty + 3, ClarityTheme.TEXT_PRIMARY, false);
+		}
 	}
 
 	private void renderEqLeftPanel(GuiGraphics g, MusicGlassRenderer renderer, int x, int y, int titleCol, int subCol) {
@@ -751,9 +768,9 @@ public final class MusicExpandedScreen extends Screen {
 
 		int halfW = (leftW - 6) / 2;
 		String hudLabel = cfg.chatEnabled ? "Chat HUD: ON" : "Chat HUD: OFF";
-		String perfLabel = cfg.performanceMode ? "Perf: Ultra" : "Perf: Glass";
+		String hideLabel = cfg.autoHideDisconnectedChat ? "Auto-Hide: ON" : "Auto-Hide: OFF";
 		renderPillTab(g, x, y + 84, halfW, 17, hudLabel, cfg.chatEnabled, inside(mx, my, x, y + 84, halfW, 17), openAnim);
-		renderPillTab(g, x + halfW + 6, y + 84, halfW, 17, perfLabel, cfg.performanceMode,
+		renderPillTab(g, x + halfW + 6, y + 84, halfW, 17, hideLabel, cfg.autoHideDisconnectedChat,
 				inside(mx, my, x + halfW + 6, y + 84, halfW, 17), openAnim);
 
 		g.drawString(font, trimText("Status: " + chat.status(), leftW - 4), x + 2, y + 108, subCol, false);
@@ -856,17 +873,22 @@ public final class MusicExpandedScreen extends Screen {
 	}
 
 	private void renderPillTab(GuiGraphics g, int x, int y, int w, int h, String label, boolean active, boolean hover, float alpha) {
-		int bg = withAlpha(active ? 0xEEFFFFFF : (hover ? 0x44FFFFFF : 0x20FFFFFF), alpha);
-		int textCol = withAlpha(active ? 0xFF141820 : 0xFFF8FAFC, alpha);
-		GlassRenderer.renderGlassPanelWithColor(g, x, y, w, h, h * 0.5f, bg, 0.3f * alpha);
+		int border = withAlpha(active ? 0xCC38BDF8 : (hover ? 0x4DFFFFFF : 0x24FFFFFF), alpha);
+		int bg = withAlpha(active ? 0x3338BDF8 : (hover ? 0x24FFFFFF : 0x14FFFFFF), alpha);
+		int textCol = withAlpha(active ? 0xFFE0F2FE : (hover ? 0xFFFFFFFF : 0xFFE2E8F0), alpha);
+		GlassRenderer.renderGlassPanelWithColor(g, x - 1, y - 1, w + 2, h + 2, h * 0.5f + 1.0f, border, 0.0f);
+		GlassRenderer.renderGlassPanelWithColor(g, x, y, w, h, h * 0.5f, bg, 0.15f * alpha);
 		g.drawString(font, label, x + (w - font.width(label)) / 2, y + 4, textCol, false);
 	}
 
 	private void renderWhitePill(GuiGraphics g, int x, int y, int w, int h, String label, boolean hover, float alpha) {
-		int bg = withAlpha(hover ? 0xFFFFFFFF : 0xDCFFFFFF, alpha);
-		GlassRenderer.renderGlassPanelWithColor(g, x, y, w, h, h * 0.5f, bg, 0.35f * alpha);
+		int border = withAlpha(hover ? 0x4DFFFFFF : 0x24FFFFFF, alpha);
+		int bg = withAlpha(hover ? 0x28FFFFFF : 0x14FFFFFF, alpha);
+		int textCol = withAlpha(hover ? 0xFFFFFFFF : 0xFFE2E8F0, alpha);
+		GlassRenderer.renderGlassPanelWithColor(g, x - 1, y - 1, w + 2, h + 2, h * 0.5f + 1.0f, border, 0.0f);
+		GlassRenderer.renderGlassPanelWithColor(g, x, y, w, h, h * 0.5f, bg, 0.15f * alpha);
 		String trimmed = trimText(label, w - 6);
-		g.drawString(font, trimmed, x + (w - font.width(trimmed)) / 2, y + 3, withAlpha(0xFF141820, alpha), false);
+		g.drawString(font, trimmed, x + (w - font.width(trimmed)) / 2, y + 3, textCol, false);
 	}
 
 	private static void renderBubbleWave(GuiGraphics g, int x, int y, int w, int h, float[] levels, float alpha) {
@@ -1065,11 +1087,12 @@ public final class MusicExpandedScreen extends Screen {
 			return true;
 		}
 
-		// Left Icon Rail clicks
+		// Left Icon Rail clicks (dynamic spacing matching render())
 		TabMode[] railModesClick = { TabMode.ONLINE, TabMode.LOCAL, TabMode.PLAYLIST, TabMode.AUDIO_EQ, TabMode.STYLE, TabMode.LIVE_CHAT, TabMode.SOCIABUZZ, TabMode.SETTINGS };
+		int railSpacingClick = Math.max(20, Math.min(25, (PANEL_H - 54) / 7));
 		for (int ri = 0; ri < railModesClick.length; ri++) {
-			int ry = ri < 7 ? (py + 16 + ri * 26) : (py + PANEL_H - 30);
-			if (inside(mx, my, px + 6, ry, 30, 22)) {
+			int ry = ri < 7 ? (py + 12 + ri * railSpacingClick) : (py + PANEL_H - 28);
+			if (inside(mx, my, px + 6, ry, 30, 20)) {
 				activeTab = railModesClick[ri];
 				isSourceDropdownOpen = false;
 				playlistScroll = 0;
@@ -1116,7 +1139,9 @@ public final class MusicExpandedScreen extends Screen {
 				return true;
 			}
 			if (inside(mx, my, leftX, bodyY + 113, leftW, 16)) {
+				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
 				sb.triggerTestMediaShare();
+				onClose(); // Close GUI so the MediaShare overlay is immediately visible
 				return true;
 			}
 		} else if (activeTab == TabMode.LIVE_CHAT) {
@@ -1165,11 +1190,13 @@ public final class MusicExpandedScreen extends Screen {
 			if (inside(mx, my, leftX, bodyY + 84, halfW, 17)) {
 				cfg.chatEnabled = !cfg.chatEnabled;
 				cfg.save();
+				BubbleSfxEngine.get().play(cfg.chatEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
 				return true;
 			}
 			if (inside(mx, my, leftX + halfW + 6, bodyY + 84, halfW, 17)) {
-				cfg.performanceMode = !cfg.performanceMode;
+				cfg.autoHideDisconnectedChat = !cfg.autoHideDisconnectedChat;
 				cfg.save();
+				BubbleSfxEngine.get().play(cfg.autoHideDisconnectedChat ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
 				return true;
 			}
 		} else if (activeTab == TabMode.STYLE) {
