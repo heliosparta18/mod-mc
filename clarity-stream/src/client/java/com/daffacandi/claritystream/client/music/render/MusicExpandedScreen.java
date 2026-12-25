@@ -70,6 +70,8 @@ public final class MusicExpandedScreen extends Screen {
 	private long settingsToastUntilMs = 0L;
 	private int settingsCat = 0;
 	private int settingsCatScroll = 0;
+	private final ClarityColorWheelWidget colorWheel = new ClarityColorWheelWidget();
+	private final int[] wheelStops = new int[3];
 	private static final String[] SETTINGS_CATEGORIES = {
 			"Tema & Gradasi", "Kaca & Font", "Animasi", "Bubble SFX",
 			"Online", "Lokal", "Playlist", "EQ & DSP",
@@ -170,6 +172,12 @@ public final class MusicExpandedScreen extends Screen {
 	}
 
 	@Override
+	public void removed() {
+		colorWheel.close();
+		super.removed();
+	}
+
+	@Override
 	public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
 		MusicManager manager = MusicManager.get();
 		if (manager.hudState() == HudState.DISABLED) {
@@ -234,7 +242,7 @@ public final class MusicExpandedScreen extends Screen {
 			case SOCIABUZZ -> "SociaBuzz";
 			case SETTINGS -> "Settings";
 		};
-		ClarityGradientTheme.GradientPreset activeGrad = ClarityGradientTheme.byName(MusicConfig.get().gradientPreset);
+		ClarityGradientTheme.GradientPreset activeGrad = ClarityGradientTheme.activePreset();
 		if (MusicConfig.get().gradientTextEnabled) {
 			GradientRenderer.drawGradientText(g, font, sectionLabel, leftX + 2, py + 9, activeGrad,
 					MusicConfig.get().gradientSpeed, openAnim, false);
@@ -1650,6 +1658,24 @@ public final class MusicExpandedScreen extends Screen {
 	public boolean mouseDragged(MouseButtonEvent event, double dx, double dy) {
 		panelW = panelW(); leftW = leftW(panelW); rightW = rightW(panelW);
 		int px = (width - panelW) / 2;
+		if (colorWheel.isDragging() && activeTab == TabMode.SETTINGS && settingsCat == 0) {
+			int rightX = px + panelW - rightW - 12;
+			int bodyY = panelTop() + 24;
+			int wheelSize = Math.max(56, Math.min(82, rightW - 34));
+			int wheelX = rightX + (rightW - wheelSize) / 2;
+			int wheelY = bodyY + 20;
+			long win = minecraft.getWindow().handle();
+			boolean shift = GLFW.glfwGetKey(win, GLFW.GLFW_KEY_LEFT_SHIFT) == GLFW.GLFW_PRESS
+					|| GLFW.glfwGetKey(win, GLFW.GLFW_KEY_RIGHT_SHIFT) == GLFW.GLFW_PRESS;
+			if (colorWheel.mouseDragged(event.x(), event.y(), wheelX, wheelY, wheelSize, wheelStops, shift)) {
+				MusicConfig cfg = MusicConfig.get();
+				cfg.useCustomGradient = true;
+				cfg.customColorA = wheelStops[0];
+				cfg.customColorB = wheelStops[1];
+				cfg.customColorC = wheelStops[2];
+				return true;
+			}
+		}
 		if (draggingEqIndex >= 0) {
 			if (draggingEqIndex < 5) {
 				applyEqDrag(draggingEqIndex, event.x(), px + ClarityTheme.RAIL_W + 12, leftW - 4);
@@ -1673,6 +1699,14 @@ public final class MusicExpandedScreen extends Screen {
 
 	@Override
 	public boolean mouseReleased(MouseButtonEvent event) {
+		if (colorWheel.mouseReleased()) {
+			MusicConfig cfg = MusicConfig.get();
+			cfg.useCustomGradient = true;
+			cfg.customColorA = wheelStops[0];
+			cfg.customColorB = wheelStops[1];
+			cfg.customColorC = wheelStops[2];
+			cfg.save();
+		}
 		draggingSeek = false;
 		draggingEqIndex = -1;
 		return super.mouseReleased(event);
@@ -1814,11 +1848,14 @@ public final class MusicExpandedScreen extends Screen {
 
 		switch (settingsCat) {
 			case 0 -> { // Tema & Gradasi
-				renderWhitePill(g, ox, y + 14, ow, 16, "Gradasi: " + trimText(mCfg.gradientPreset, ow - 48), inside(mx, my, ox, y + 14, ow, 16), openAnim);
-				renderWhitePill(g, ox, y + 34, ow, 16, "Teks Gradasi: " + (mCfg.gradientTextEnabled ? "ON" : "OFF"), inside(mx, my, ox, y + 34, ow, 16), openAnim);
-				drawSettingsStepper(g, ox, y + 54, ow, "Speed", String.format(java.util.Locale.ROOT, "%.1fx", mCfg.gradientSpeed), mx, my, titleCol, subCol);
+				String modeLabel = mCfg.useCustomGradient ? "Sumber: Wheel" : ("Preset: " + trimText(mCfg.gradientPreset, ow - 44));
+				renderWhitePill(g, ox, y + 14, ow, 16, modeLabel, inside(mx, my, ox, y + 14, ow, 16), openAnim);
+				String[] gradModes = { "Solid (1)", "2-Stop (2)", "3-Stop (3)", "Flow (3)" };
+				renderWhitePill(g, ox, y + 34, ow, 16, "Mode: " + gradModes[mCfg.customGradMode % 4], inside(mx, my, ox, y + 34, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 54, ow, 16, "Teks Gradasi: " + (mCfg.gradientTextEnabled ? "ON" : "OFF"), inside(mx, my, ox, y + 54, ow, 16), openAnim);
+				drawSettingsStepper(g, ox, y + 74, ow, "Speed", String.format(java.util.Locale.ROOT, "%.1fx", mCfg.gradientSpeed), mx, my, titleCol, subCol);
 				String preset = gCfg.activePreset != null ? gCfg.activePreset.replace('_', ' ') : "LIQUID GLASS";
-				renderWhitePill(g, ox, y + 74, ow, 16, "Glass: " + trimText(preset, ow - 38), inside(mx, my, ox, y + 74, ow, 16), openAnim);
+				renderWhitePill(g, ox, y + 96, ow, 16, "Glass: " + trimText(preset, ow - 38), inside(mx, my, ox, y + 96, ow, 16), openAnim);
 			}
 			case 1 -> { // Kaca & Font
 				drawSettingsStepper(g, ox, y + 14, ow, "Opasitas", Math.round(gCfg.opacity * 100) + "%", mx, my, titleCol, subCol);
@@ -1905,9 +1942,30 @@ public final class MusicExpandedScreen extends Screen {
 
 	private void renderSettingsRightPanel(GuiGraphics g, int x, int y, int h, int mx, int my, int titleCol, int subCol) {
 		MusicConfig mCfg = MusicConfig.get();
-		ClarityGradientTheme.GradientPreset preset = ClarityGradientTheme.byName(mCfg.gradientPreset);
+		ClarityGradientTheme.GradientPreset preset = ClarityGradientTheme.activePreset();
 		int ix = x + 10;
 		int iw = rightW - 20;
+
+		if (settingsCat == 0) {
+			g.drawString(font, "PRO COLOR WHEEL", ix, y + 7, subCol, false);
+			wheelStops[0] = mCfg.customColorA;
+			wheelStops[1] = mCfg.customColorB;
+			wheelStops[2] = mCfg.customColorC;
+			int stopCount = mCfg.customGradMode == 0 ? 1 : (mCfg.customGradMode == 1 ? 2 : 3);
+			int wheelSize = Math.max(56, Math.min(82, rightW - 34));
+			int wheelX = x + (rightW - wheelSize) / 2;
+			int wheelY = y + 20;
+			colorWheel.render(g, font, wheelX, wheelY, wheelSize, wheelStops, stopCount, mx, my, openAnim);
+
+			// Live preview gradient strip + sample text
+			int prevY = wheelY + wheelSize + 27;
+			GradientRenderer.fillHorizontalGradient(g, ix, prevY, iw, 4, preset, mCfg.gradientSpeed, openAnim);
+			GradientRenderer.drawGradientText(g, font, trimText("Clarity Glass", iw), ix + 2, prevY + 7,
+					preset, mCfg.gradientSpeed, openAnim, false);
+			renderWhitePill(g, ix, y + h - 24, iw, 16, "Reset Pengaturan", inside(mx, my, ix, y + h - 24, iw, 16), openAnim);
+			return;
+		}
+
 		g.drawString(font, "LIVE PREVIEW STUDIO", ix, y + 8, subCol, false);
 
 		// Live Gradient Preview Card
@@ -1958,35 +2016,46 @@ public final class MusicExpandedScreen extends Screen {
 		switch (settingsCat) {
 			case 0 -> { // Tema & Gradasi
 				if (inside(mx, my, ox, bodyY + 14, ow, 16)) {
-					var list = ClarityGradientTheme.PRESETS;
-					int idx = 0;
-					for (int i = 0; i < list.size(); i++) {
-						if (list.get(i).name().equalsIgnoreCase(mCfg.gradientPreset)) idx = i;
+					if (mCfg.useCustomGradient) {
+						mCfg.useCustomGradient = false;
+					} else {
+						var list = ClarityGradientTheme.PRESETS;
+						int idx = 0;
+						for (int i = 0; i < list.size(); i++) {
+							if (list.get(i).name().equalsIgnoreCase(mCfg.gradientPreset)) idx = i;
+						}
+						mCfg.gradientPreset = list.get((idx + 1) % list.size()).name();
 					}
-					mCfg.gradientPreset = list.get((idx + 1) % list.size()).name();
 					mCfg.save();
 					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
 					return true;
 				}
 				if (inside(mx, my, ox, bodyY + 34, ow, 16)) {
+					mCfg.useCustomGradient = true;
+					mCfg.customGradMode = (mCfg.customGradMode + 1) % 4;
+					mCfg.save();
+					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+					return true;
+				}
+				if (inside(mx, my, ox, bodyY + 54, ow, 16)) {
 					mCfg.gradientTextEnabled = !mCfg.gradientTextEnabled;
 					mCfg.save();
 					BubbleSfxEngine.get().play(mCfg.gradientTextEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
 					return true;
 				}
-				if (inside(mx, my, ox + ow - 58, bodyY + 54, 16, 15)) {
+				if (inside(mx, my, ox + ow - 58, bodyY + 74, 16, 15)) {
 					mCfg.gradientSpeed = Math.max(0.1f, mCfg.gradientSpeed - 0.2f);
 					mCfg.save();
 					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
 					return true;
 				}
-				if (inside(mx, my, ox + ow - 16, bodyY + 54, 16, 15)) {
+				if (inside(mx, my, ox + ow - 16, bodyY + 74, 16, 15)) {
 					mCfg.gradientSpeed = Math.min(3.0f, mCfg.gradientSpeed + 0.2f);
 					mCfg.save();
 					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
 					return true;
 				}
-				if (inside(mx, my, ox, bodyY + 74, ow, 16)) {
+				if (inside(mx, my, ox, bodyY + 96, ow, 16)) {
 					String[] presets = { "LIQUID_GLASS", "CLEAR", "FROSTED", "DARK_SMOKE" };
 					int curIdx = 0;
 					for (int i = 0; i < presets.length; i++) if (presets[i].equals(gCfg.activePreset)) curIdx = i;
@@ -2133,11 +2202,34 @@ public final class MusicExpandedScreen extends Screen {
 			}
 		}
 
-		// Right panel buttons
+		// Right panel clicks (Pro Color Wheel in Tema & Gradasi)
 		int rightX = px + panelW - rightW - 12;
 		int rightH = PANEL_H - 36;
 		int ix = rightX + 10;
 		int iw = rightW - 20;
+		if (settingsCat == 0) {
+			wheelStops[0] = mCfg.customColorA;
+			wheelStops[1] = mCfg.customColorB;
+			wheelStops[2] = mCfg.customColorC;
+			int stopCount = mCfg.customGradMode == 0 ? 1 : (mCfg.customGradMode == 1 ? 2 : 3);
+			int wheelSize = Math.max(56, Math.min(82, rightW - 34));
+			int wheelX = rightX + (rightW - wheelSize) / 2;
+			int wheelY = bodyY + 20;
+			if (colorWheel.mouseClicked(mx, my, wheelX, wheelY, wheelSize, wheelStops, stopCount)) {
+				mCfg.useCustomGradient = true;
+				mCfg.customColorA = wheelStops[0];
+				mCfg.customColorB = wheelStops[1];
+				mCfg.customColorC = wheelStops[2];
+				mCfg.save();
+				return true;
+			}
+			if (inside(mx, my, ix, bodyY + rightH - 24, iw, 16)) {
+				resetAllSettings(mCfg, gCfg);
+				BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.POPUP_CLOSE);
+				return true;
+			}
+			return false;
+		}
 		if (inside(mx, my, ix, bodyY + rightH - 44, iw, 16)) {
 			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS);
 			return true;

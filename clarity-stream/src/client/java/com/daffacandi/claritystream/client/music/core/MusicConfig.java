@@ -57,6 +57,11 @@ public final class MusicConfig {
 	public String gradientPreset = "Obsidian Glass";
 	public float gradientSpeed = 1.0f;
 	public boolean gradientTextEnabled = true;
+	public boolean useCustomGradient = false;
+	public int customGradMode = 1; // 0=Solid, 1=2-Stop, 2=3-Stop, 3=Animated Flow
+	public int customColorA = 0xFF38BDF8;
+	public int customColorB = 0xFFE879F9;
+	public int customColorC = 0xFF6366F1;
 	public boolean autoHideDisconnectedChat = true;
 	public boolean autoDucking = true;
 	public boolean chatSongRequestEnabled = false;
@@ -373,6 +378,10 @@ public final class MusicConfig {
 		bubblePitchShift = Math.max(-6, Math.min(6, bubblePitchShift));
 		gradientSpeed = Math.max(0.1f, Math.min(3.0f, gradientSpeed));
 		if (gradientPreset == null || gradientPreset.isBlank()) gradientPreset = "Obsidian Glass";
+		customGradMode = Math.max(0, Math.min(3, customGradMode));
+		customColorA = 0xFF000000 | (customColorA & 0x00FFFFFF);
+		customColorB = 0xFF000000 | (customColorB & 0x00FFFFFF);
+		customColorC = 0xFF000000 | (customColorC & 0x00FFFFFF);
 		if (repeatMode == null) repeatMode = RepeatMode.OFF;
 		if (eqPreset == null || eqPreset.isBlank()) eqPreset = "Flat";
 		if (searchHistory == null) searchHistory = new java.util.ArrayList<>();

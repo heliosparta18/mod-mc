@@ -62,7 +62,7 @@ public final class SociaBuzzOverlay {
 		GlassConfig glassCfg = GlassConfig.get();
 		MusicGlassRenderer renderer = MusicManager.get().renderer();
 		Font font = mc.font;
-		ClarityGradientTheme.GradientPreset grad = ClarityGradientTheme.byName(mCfg.gradientPreset);
+		ClarityGradientTheme.GradientPreset grad = ClarityGradientTheme.activePreset();
 
 		int screenW = g.guiWidth();
 		int screenH = g.guiHeight();

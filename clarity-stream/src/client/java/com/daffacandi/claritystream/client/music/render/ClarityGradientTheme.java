@@ -40,6 +40,20 @@ public final class ClarityGradientTheme {
 		return PRESETS.get(0);
 	}
 
+	public static GradientPreset activePreset() {
+		var cfg = com.daffacandi.claritystream.client.music.core.MusicConfig.get();
+		if (cfg.useCustomGradient) {
+			ColorMode mode = switch (cfg.customGradMode) {
+				case 0 -> ColorMode.SOLID;
+				case 2 -> ColorMode.LINEAR_3_STOP;
+				case 3 -> ColorMode.ANIMATED_FLOW;
+				default -> ColorMode.LINEAR_2_STOP;
+			};
+			return new GradientPreset("Custom Wheel", cfg.customColorA, cfg.customColorB, cfg.customColorC, mode);
+		}
+		return byName(cfg.gradientPreset);
+	}
+
 	public static int lerpArgb(int c1, int c2, float t) {
 		float f = Math.max(0.0f, Math.min(1.0f, t));
 		int a1 = (c1 >>> 24) & 0xFF, r1 = (c1 >>> 16) & 0xFF, g1 = (c1 >>> 8) & 0xFF, b1 = c1 & 0xFF;
