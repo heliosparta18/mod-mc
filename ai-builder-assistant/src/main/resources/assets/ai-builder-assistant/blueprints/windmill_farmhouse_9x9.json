@@ -1,0 +1,137 @@
+{
+  "id": "windmill_farmhouse_9x9",
+  "name": "Windmill Farmhouse",
+  "category": "UTILITY",
+  "license": "CC0",
+  "dimensions": {
+    "x": 9,
+    "y": 10,
+    "z": 9
+  },
+  "tags": [
+    "kincir",
+    "windmill",
+    "farm",
+    "lumbung"
+  ],
+  "palette": {
+    "F": "minecraft:cobblestone",
+    "W": "minecraft:white_wool",
+    "C": "minecraft:oak_log",
+    "G": "minecraft:glass_pane",
+    "R": "minecraft:oak_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF"
+    ],
+    [
+      "CWWW.WWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "WL......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWW.WWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "G.......G",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWGWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR"
+    ],
+    [
+      ".........",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      "........."
+    ]
+  ]
+}

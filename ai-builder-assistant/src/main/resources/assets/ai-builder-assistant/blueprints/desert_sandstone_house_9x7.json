@@ -1,0 +1,72 @@
+{
+  "id": "desert_sandstone_house_9x7",
+  "name": "Desert Sandstone House",
+  "category": "STARTER",
+  "license": "CC0",
+  "dimensions": {
+    "x": 9,
+    "y": 5,
+    "z": 7
+  },
+  "tags": [
+    "gurun",
+    "desert",
+    "sandstone",
+    "pasir"
+  ],
+  "palette": {
+    "F": "minecraft:sandstone",
+    "W": "minecraft:smooth_sandstone",
+    "C": "minecraft:chiseled_sandstone",
+    "G": "minecraft:orange_stained_glass_pane",
+    "R": "minecraft:sandstone_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF"
+    ],
+    [
+      "CWWW.WWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "WL......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWW.WWWC",
+      "W.......W",
+      "W.......W",
+      "G.......G",
+      "W.......W",
+      "W.......W",
+      "CWWWGWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR"
+    ]
+  ]
+}

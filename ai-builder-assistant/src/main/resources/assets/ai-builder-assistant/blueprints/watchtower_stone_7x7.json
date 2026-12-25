@@ -1,0 +1,118 @@
+{
+  "id": "watchtower_stone_7x7",
+  "name": "Stone Watchtower",
+  "category": "MEDIEVAL",
+  "license": "CC0",
+  "dimensions": {
+    "x": 7,
+    "y": 10,
+    "z": 7
+  },
+  "tags": [
+    "menara",
+    "tower",
+    "watchtower",
+    "medieval",
+    "batu"
+  ],
+  "palette": {
+    "F": "minecraft:cobblestone",
+    "W": "minecraft:stone_bricks",
+    "C": "minecraft:cracked_stone_bricks",
+    "G": "minecraft:glass_pane",
+    "R": "minecraft:stone_brick_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFF",
+      "FFFFFFF",
+      "FFFFFFF",
+      "FFFFFFF",
+      "FFFFFFF",
+      "FFFFFFF",
+      "FFFFFFF"
+    ],
+    [
+      "CWW.WWC",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "WL....W",
+      "CWWWWWC"
+    ],
+    [
+      "CWW.WWC",
+      "W.....W",
+      "W.....W",
+      "G.....G",
+      "W.....W",
+      "W.....W",
+      "CWWGWWC"
+    ],
+    [
+      "CWWWWWC",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "CWWWWWC"
+    ],
+    [
+      "CWWWWWC",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "CWWWWWC"
+    ],
+    [
+      "CWWWWWC",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "CWWWWWC"
+    ],
+    [
+      "CWWWWWC",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "CWWWWWC"
+    ],
+    [
+      "CWWWWWC",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "CWWWWWC"
+    ],
+    [
+      "CWWWWWC",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "CWWWWWC"
+    ],
+    [
+      "RRRRRRR",
+      "RRRRRRR",
+      "RRRRRRR",
+      "RRRRRRR",
+      "RRRRRRR",
+      "RRRRRRR",
+      "RRRRRRR"
+    ]
+  ]
+}

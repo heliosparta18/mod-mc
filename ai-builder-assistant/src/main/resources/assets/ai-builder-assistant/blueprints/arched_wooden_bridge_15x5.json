@@ -1,0 +1,41 @@
+{
+  "id": "arched_wooden_bridge_15x5",
+  "name": "Arched Wooden Bridge",
+  "category": "UTILITY",
+  "license": "CC0",
+  "dimensions": {
+    "x": 15,
+    "y": 2,
+    "z": 5
+  },
+  "tags": [
+    "jembatan",
+    "bridge",
+    "kayu",
+    "lengkung"
+  ],
+  "palette": {
+    "F": "minecraft:oak_planks",
+    "W": "minecraft:oak_fence",
+    "C": "minecraft:oak_log",
+    "G": "minecraft:oak_fence",
+    "R": "minecraft:oak_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "CFFFFFFFFFFFFFC",
+      "CFFFFFFFFFFFFFC",
+      "CFFFFFFFFFFFFFC",
+      "CFFFFFFFFFFFFFC",
+      "CFFFFFFFFFFFFFC"
+    ],
+    [
+      "LWWWWWWWWWWWWWL",
+      "...............",
+      "...............",
+      "...............",
+      "LWWWWWWWWWWWWWL"
+    ]
+  ]
+}

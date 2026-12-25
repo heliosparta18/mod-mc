@@ -1,0 +1,65 @@
+{
+  "diamond": {
+    "optimal_y": -59,
+    "range_y": [-64, 16],
+    "min_tool": "iron_pickaxe",
+    "best_biome": "any",
+    "note": "Paling melimpah dekat bedrock, hati-hati lava di Y=-54."
+  },
+  "iron": {
+    "optimal_y": 16,
+    "range_y": [-24, 56],
+    "min_tool": "stone_pickaxe",
+    "best_biome": "stony_peaks",
+    "note": "Tersedia melimpah di pegunungan tinggi (Y=232)."
+  },
+  "coal": {
+    "optimal_y": 95,
+    "range_y": [0, 256],
+    "min_tool": "wooden_pickaxe",
+    "best_biome": "windswept_hills",
+    "note": "Sangat melimpah di permukaan pegunungan Y=95+."
+  },
+  "gold": {
+    "optimal_y": -16,
+    "range_y": [-64, 32],
+    "min_tool": "iron_pickaxe",
+    "best_biome": "badlands",
+    "note": "Di bioma Badlands muncul hingga permukaan (Y=32-256)."
+  },
+  "netherite": {
+    "optimal_y": 15,
+    "range_y": [8, 22],
+    "min_tool": "diamond_pickaxe",
+    "best_biome": "nether_wastes",
+    "note": "Gunakan bed mining atau TNT di Y=15."
+  },
+  "copper": {
+    "optimal_y": 48,
+    "range_y": [-16, 112],
+    "min_tool": "stone_pickaxe",
+    "best_biome": "dripstone_caves",
+    "note": "Paling padat di Dripstone Caves sekitar Y=48."
+  },
+  "redstone": {
+    "optimal_y": -59,
+    "range_y": [-64, 15],
+    "min_tool": "iron_pickaxe",
+    "best_biome": "any",
+    "note": "Sering ditemukan bersamaan saat strip mining diamond di Y=-59."
+  },
+  "lapis": {
+    "optimal_y": -1,
+    "range_y": [-64, 64],
+    "min_tool": "stone_pickaxe",
+    "best_biome": "any",
+    "note": "Banyak di sekitar Y=0, hindari area terbuka jika cari lapis ekstra."
+  },
+  "emerald": {
+    "optimal_y": 236,
+    "range_y": [-16, 256],
+    "min_tool": "iron_pickaxe",
+    "best_biome": "jagged_peaks",
+    "note": "Hanya muncul di bioma pegunungan tinggi."
+  }
+}

@@ -1,0 +1,82 @@
+{
+  "id": "starter_oak_cottage_7x7",
+  "name": "Starter Oak Cottage",
+  "category": "STARTER",
+  "license": "CC0",
+  "dimensions": {
+    "x": 7,
+    "y": 6,
+    "z": 7
+  },
+  "tags": [
+    "starter",
+    "oak",
+    "kayu",
+    "cottage",
+    "rumah"
+  ],
+  "palette": {
+    "F": "minecraft:cobblestone",
+    "W": "minecraft:oak_planks",
+    "C": "minecraft:oak_log",
+    "G": "minecraft:glass_pane",
+    "R": "minecraft:oak_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFF",
+      "FFFFFFF",
+      "FFFFFFF",
+      "FFFFFFF",
+      "FFFFFFF",
+      "FFFFFFF",
+      "FFFFFFF"
+    ],
+    [
+      "CWW.WWC",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "WL....W",
+      "CWWWWWC"
+    ],
+    [
+      "CWW.WWC",
+      "W.....W",
+      "W.....W",
+      "G.....G",
+      "W.....W",
+      "W.....W",
+      "CWWGWWC"
+    ],
+    [
+      "CWWWWWC",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "W.....W",
+      "CWWWWWC"
+    ],
+    [
+      "RRRRRRR",
+      "RRRRRRR",
+      "RRRRRRR",
+      "RRRRRRR",
+      "RRRRRRR",
+      "RRRRRRR",
+      "RRRRRRR"
+    ],
+    [
+      ".......",
+      ".RRRRR.",
+      ".RRRRR.",
+      ".RRRRR.",
+      ".RRRRR.",
+      ".RRRRR.",
+      "......."
+    ]
+  ]
+}

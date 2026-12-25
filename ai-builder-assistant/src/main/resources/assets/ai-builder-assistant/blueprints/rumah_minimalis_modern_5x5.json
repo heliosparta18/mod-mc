@@ -1,0 +1,63 @@
+{
+  "id": "rumah_minimalis_modern_5x5",
+  "name": "Rumah Minimalis Modern",
+  "category": "STARTER",
+  "license": "CC0",
+  "dimensions": {
+    "x": 5,
+    "y": 5,
+    "z": 5
+  },
+  "tags": [
+    "minimalis",
+    "modern",
+    "putih",
+    "kecil",
+    "rumah"
+  ],
+  "palette": {
+    "F": "minecraft:smooth_quartz",
+    "W": "minecraft:white_concrete",
+    "C": "minecraft:oak_log",
+    "G": "minecraft:glass_pane",
+    "R": "minecraft:smooth_quartz_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFF",
+      "FFFFF",
+      "FFFFF",
+      "FFFFF",
+      "FFFFF"
+    ],
+    [
+      "CW.WC",
+      "W...W",
+      "W...W",
+      "WL..W",
+      "CWWWC"
+    ],
+    [
+      "CW.WC",
+      "W...W",
+      "G...G",
+      "W...W",
+      "CWGWC"
+    ],
+    [
+      "CWWWC",
+      "W...W",
+      "W...W",
+      "W...W",
+      "CWWWC"
+    ],
+    [
+      "RRRRR",
+      "RRRRR",
+      "RRRRR",
+      "RRRRR",
+      "RRRRR"
+    ]
+  ]
+}

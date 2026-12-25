@@ -1,0 +1,104 @@
+{
+  "id": "greenhouse_glass_dome_9x9",
+  "name": "Greenhouse Glass Dome",
+  "category": "UTILITY",
+  "license": "CC0",
+  "dimensions": {
+    "x": 9,
+    "y": 7,
+    "z": 9
+  },
+  "tags": [
+    "greenhouse",
+    "rumah kaca",
+    "farm",
+    "kebun"
+  ],
+  "palette": {
+    "F": "minecraft:mossy_stone_bricks",
+    "W": "minecraft:glass",
+    "C": "minecraft:oak_log",
+    "G": "minecraft:glass",
+    "R": "minecraft:glass",
+    "L": "minecraft:glowstone"
+  },
+  "layers": [
+    [
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF"
+    ],
+    [
+      "CWWW.WWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "WL......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWW.WWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "G.......G",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWGWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR"
+    ],
+    [
+      ".........",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      "........."
+    ]
+  ]
+}

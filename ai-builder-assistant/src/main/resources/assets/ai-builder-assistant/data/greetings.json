@@ -1,0 +1,8 @@
+{
+  "keywords": ["halo", "hai", "p", "yo", "test", "pagi", "malam"],
+  "responses": [
+    "Yo! Lagi di Y={y} nih, mau panduan mining atau bikin blueprint?",
+    "Halo! Sebut aja nama bangunan atau ore yang lagi kamu cari.",
+    "Siap bantu! Coba ketik misalnya: 'rumah kayu kecil' atau 'mining diamond'."
+  ]
+}

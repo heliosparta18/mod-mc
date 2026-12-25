@@ -1,0 +1,118 @@
+{
+  "id": "medieval_blacksmith_9x11",
+  "name": "Medieval Blacksmith",
+  "category": "MEDIEVAL",
+  "license": "CC0",
+  "dimensions": {
+    "x": 9,
+    "y": 7,
+    "z": 11
+  },
+  "tags": [
+    "medieval",
+    "blacksmith",
+    "pandai besi",
+    "kastil"
+  ],
+  "palette": {
+    "F": "minecraft:cobblestone",
+    "W": "minecraft:stone_bricks",
+    "C": "minecraft:oak_log",
+    "G": "minecraft:iron_bars",
+    "R": "minecraft:deepslate_tile_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF",
+      "FFFFFFFFF"
+    ],
+    [
+      "CWWW.WWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "WL......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWW.WWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "G.......G",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWGWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWC",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "W.......W",
+      "CWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR",
+      "RRRRRRRRR"
+    ],
+    [
+      ".........",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      ".RRRRRRR.",
+      "........."
+    ]
+  ]
+}

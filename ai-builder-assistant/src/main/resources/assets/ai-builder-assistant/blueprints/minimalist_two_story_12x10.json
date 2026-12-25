@@ -1,0 +1,124 @@
+{
+  "id": "minimalist_two_story_12x10",
+  "name": "Minimalist Two-Story House",
+  "category": "MODERN",
+  "license": "CC0",
+  "dimensions": {
+    "x": 12,
+    "y": 8,
+    "z": 10
+  },
+  "tags": [
+    "minimalis",
+    "2 lantai",
+    "tingkat",
+    "two story",
+    "modern"
+  ],
+  "palette": {
+    "F": "minecraft:deepslate_bricks",
+    "W": "minecraft:quartz_block",
+    "C": "minecraft:deepslate_tiles",
+    "G": "minecraft:glass_pane",
+    "R": "minecraft:smooth_quartz_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFFFFFF",
+      "FFFFFFFFFFFF",
+      "FFFFFFFFFFFF",
+      "FFFFFFFFFFFF",
+      "FFFFFFFFFFFF",
+      "FFFFFFFFFFFF",
+      "FFFFFFFFFFFF",
+      "FFFFFFFFFFFF",
+      "FFFFFFFFFFFF",
+      "FFFFFFFFFFFF"
+    ],
+    [
+      "CWWWWW.WWWWC",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "WL.........W",
+      "CWWWWWWWWWWC"
+    ],
+    [
+      "CWWWWW.WWWWC",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "G..........G",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "CWWWWWGWWWWC"
+    ],
+    [
+      "CWWWWWWWWWWC",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "CWWWWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWWWWC",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "CWWWWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWWWWC",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "CWWWWWWWWWWC"
+    ],
+    [
+      "CWWWWWWWWWWC",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "W..........W",
+      "CWWWWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRRRRR",
+      "RRRRRRRRRRRR",
+      "RRRRRRRRRRRR",
+      "RRRRRRRRRRRR",
+      "RRRRRRRRRRRR",
+      "RRRRRRRRRRRR",
+      "RRRRRRRRRRRR",
+      "RRRRRRRRRRRR",
+      "RRRRRRRRRRRR",
+      "RRRRRRRRRRRR"
+    ]
+  ]
+}

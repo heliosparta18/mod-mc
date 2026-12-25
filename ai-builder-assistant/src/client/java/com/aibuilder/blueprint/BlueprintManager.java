@@ -1,5 +1,9 @@
 package com.aibuilder.blueprint;
 
+import com.aibuilder.config.ModConfig;
+import com.aibuilder.config.WorldStorageManager;
+import com.aibuilder.hud.UiSounds;
+import com.aibuilder.render.HologramRenderer;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -14,6 +18,8 @@ import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -26,14 +32,44 @@ import java.util.Optional;
 import java.util.stream.Stream;
 
 public final class BlueprintManager {
+	private static final Logger LOGGER = LoggerFactory.getLogger("ai-builder-assistant");
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final Path BLUEPRINT_DIR = FabricLoader.getInstance().getConfigDir()
 			.resolve("ai-builder").resolve("blueprints");
 
+	private static final int MAX_PINNED = 5;
+
+	public static final class PinnedBlueprint {
+		public Blueprint blueprint;
+		public BlockPos anchor;
+		public int rotation;
+		public boolean mirrored;
+		public boolean visible = true;
+		public boolean locked;
+		public boolean layerOnly;
+		public int currentLayer;
+		public String palette = "default";
+
+		public PinnedBlueprint(Blueprint blueprint, BlockPos anchor) {
+			this.blueprint = blueprint;
+			this.anchor = anchor;
+		}
+	}
+
+	private record SavedPin(String name, int x, int y, int z, int rotation, boolean mirrored,
+							boolean visible, boolean locked, boolean layerOnly, int currentLayer, String palette) {
+	}
+
+	private static final List<PinnedBlueprint> PINNED = new ArrayList<>();
+	private static int activeIndex = -1;
 	private static Blueprint activeBlueprint;
 	private static BlockPos anchorPos = BlockPos.ZERO;
 	private static int rotation = 0;
+	private static boolean mirrored = false;
 	private static boolean visible = true;
+	private static boolean locked = false;
+	private static boolean layerOnly = false;
+	private static int currentLayer = 0;
 	private static int placedCount = 0;
 	private static int totalCount = 0;
 
@@ -72,11 +108,18 @@ public final class BlueprintManager {
 		return names;
 	}
 
+	private static Path resolveSafe(String name) {
+		if (name == null || name.isBlank()) return null;
+		Path p = BLUEPRINT_DIR.resolve(name.trim() + ".json").normalize();
+		return p.startsWith(BLUEPRINT_DIR.normalize()) ? p : null;
+	}
+
 	public static Blueprint load(String name) {
 		ensurePresets();
-		Path file = BLUEPRINT_DIR.resolve(name + ".json");
-		if (!Files.exists(file)) {
-			return null;
+		Path file = resolveSafe(name);
+		if (file == null || !Files.exists(file)) {
+			var reg = BlueprintRegistry.get(name);
+			return reg != null ? reg.blueprint() : null;
 		}
 		try {
 			JsonObject obj = JsonParser.parseString(Files.readString(file)).getAsJsonObject();
@@ -98,7 +141,11 @@ public final class BlueprintManager {
 						int dz = arr.get(2).getAsInt();
 						String id = arr.get(3).getAsString();
 						Optional<BlockState> st = Blueprint.tryResolveState(id);
-						st.ifPresent(state -> entries.add(new Blueprint.BlockEntry(dx, dy, dz, id, state)));
+						if (st.isPresent()) {
+							entries.add(new Blueprint.BlockEntry(dx, dy, dz, id, st.get()));
+						} else {
+							LOGGER.warn("[AI Builder] Melewati blockId tidak valid pada blueprint {}: {}", name, id);
+						}
 					}
 				}
 			}
@@ -136,8 +183,8 @@ public final class BlueprintManager {
 
 	public static boolean delete(String name) {
 		try {
-			Path file = BLUEPRINT_DIR.resolve(name + ".json");
-			if (Files.exists(file)) {
+			Path file = resolveSafe(name);
+			if (file != null && Files.exists(file)) {
 				Files.delete(file);
 				if (activeBlueprint != null && activeBlueprint.name.equals(name)) {
 					clear();
@@ -150,11 +197,69 @@ public final class BlueprintManager {
 	}
 
 	public static void setActive(Blueprint bp, BlockPos anchor) {
+		HologramRenderer.resetCircuitBreaker();
 		activeBlueprint = bp;
 		anchorPos = anchor;
 		rotation = 0;
+		mirrored = false;
 		visible = true;
+		locked = false;
+		layerOnly = ModConfig.get().defaultLayerByLayer;
+		currentLayer = 0;
+		syncPinFromActive(true);
 		updateProgress();
+		savePinnedToWorld();
+	}
+
+	public static void pin(Blueprint bp, BlockPos anchor) {
+		if (bp == null) return;
+		HologramRenderer.resetCircuitBreaker();
+		int maxPins = ModConfig.get().maxPinnedBlueprints;
+		while (PINNED.size() >= maxPins && !PINNED.isEmpty()) {
+			PINNED.remove(0);
+		}
+		PinnedBlueprint p = new PinnedBlueprint(bp, anchor);
+		p.layerOnly = ModConfig.get().defaultLayerByLayer;
+		PINNED.add(p);
+		activeIndex = PINNED.size() - 1;
+		loadActiveFromPin(p);
+		updateProgress();
+		savePinnedToWorld();
+	}
+
+	public static List<PinnedBlueprint> getPinned() {
+		return java.util.Collections.unmodifiableList(PINNED);
+	}
+
+	private static void syncPinFromActive(boolean replaceIfPresent) {
+		if (activeBlueprint == null) return;
+		if (activeIndex >= 0 && activeIndex < PINNED.size() && replaceIfPresent) {
+			PinnedBlueprint p = PINNED.get(activeIndex);
+			p.blueprint = activeBlueprint;
+			p.anchor = anchorPos;
+			p.rotation = rotation;
+			p.mirrored = mirrored;
+			p.visible = visible;
+			p.locked = locked;
+			p.layerOnly = layerOnly;
+			p.currentLayer = currentLayer;
+		} else if (activeIndex < 0 || activeIndex >= PINNED.size()) {
+			if (PINNED.size() >= MAX_PINNED) PINNED.remove(0);
+			PinnedBlueprint p = new PinnedBlueprint(activeBlueprint, anchorPos);
+			PINNED.add(p);
+			activeIndex = PINNED.size() - 1;
+		}
+	}
+
+	private static void loadActiveFromPin(PinnedBlueprint p) {
+		activeBlueprint = p.blueprint;
+		anchorPos = p.anchor;
+		rotation = p.rotation;
+		mirrored = p.mirrored;
+		visible = p.visible;
+		locked = p.locked;
+		layerOnly = p.layerOnly;
+		currentLayer = p.currentLayer;
 	}
 
 	public static Blueprint getActive() {
@@ -166,8 +271,77 @@ public final class BlueprintManager {
 	}
 
 	public static void setAnchor(BlockPos anchor) {
+		if (locked || anchor == null) return;
+		BlockPos prev = anchorPos;
+		UndoManager.push("Geser Hologram", () -> {
+			anchorPos = prev;
+			syncPinFromActive(true);
+			updateProgress();
+			savePinnedToWorld();
+		});
 		anchorPos = anchor;
+		syncPinFromActive(true);
 		updateProgress();
+		savePinnedToWorld();
+	}
+
+	public static void nudge(int dx, int dy, int dz) {
+		if (locked) return;
+		BlockPos prev = anchorPos;
+		UndoManager.push("Nudge Hologram", () -> {
+			anchorPos = prev;
+			syncPinFromActive(true);
+			updateProgress();
+			savePinnedToWorld();
+		});
+		anchorPos = anchorPos.offset(dx, dy, dz);
+		syncPinFromActive(true);
+		updateProgress();
+		savePinnedToWorld();
+	}
+
+	public static boolean isLocked() {
+		return locked;
+	}
+
+	public static boolean toggleLocked() {
+		locked = !locked;
+		syncPinFromActive(true);
+		savePinnedToWorld();
+		return locked;
+	}
+
+	public static boolean isLayerOnly() {
+		return layerOnly;
+	}
+
+	public static boolean toggleLayerMode() {
+		layerOnly = !layerOnly;
+		syncPinFromActive(true);
+		savePinnedToWorld();
+		return layerOnly;
+	}
+
+	public static int getCurrentLayer() {
+		return currentLayer;
+	}
+
+	public static int nextLayer() {
+		if (activeBlueprint != null && currentLayer < activeBlueprint.size[1] - 1) {
+			currentLayer++;
+			syncPinFromActive(true);
+			savePinnedToWorld();
+		}
+		return currentLayer;
+	}
+
+	public static int prevLayer() {
+		if (currentLayer > 0) {
+			currentLayer--;
+			syncPinFromActive(true);
+			savePinnedToWorld();
+		}
+		return currentLayer;
 	}
 
 	public static int getRotation() {
@@ -175,8 +349,34 @@ public final class BlueprintManager {
 	}
 
 	public static void setRotation(int rot) {
+		int prev = rotation;
+		UndoManager.push("Putar Hologram", () -> {
+			rotation = prev;
+			syncPinFromActive(true);
+			updateProgress();
+			savePinnedToWorld();
+		});
 		rotation = ((rot % 360) + 360) % 360;
+		syncPinFromActive(true);
 		updateProgress();
+		savePinnedToWorld();
+	}
+
+	public static int rotate90() {
+		setRotation(rotation + 90);
+		return rotation;
+	}
+
+	public static boolean isMirrored() {
+		return mirrored;
+	}
+
+	public static boolean toggleMirror() {
+		mirrored = !mirrored;
+		syncPinFromActive(true);
+		updateProgress();
+		savePinnedToWorld();
+		return mirrored;
 	}
 
 	public static boolean isVisible() {
@@ -185,13 +385,103 @@ public final class BlueprintManager {
 
 	public static boolean toggleVisible() {
 		visible = !visible;
+		syncPinFromActive(true);
+		savePinnedToWorld();
 		return visible;
 	}
 
-	public static void clear() {
+	public static void swapPalette(String preset) {
+		if (activeBlueprint == null) return;
+		Blueprint prev = activeBlueprint;
+		UndoManager.push("Palette Swap", () -> {
+			activeBlueprint = prev;
+			syncPinFromActive(true);
+			updateProgress();
+			savePinnedToWorld();
+		});
+		activeBlueprint = "cycle".equals(preset)
+				? PaletteSwapper.cycleNext(activeBlueprint)
+				: PaletteSwapper.swapPreset(activeBlueprint, preset);
+		syncPinFromActive(true);
+		updateProgress();
+		savePinnedToWorld();
+	}
+
+	public static void unloadInMemory() {
+		HologramRenderer.resetCircuitBreaker();
+		PINNED.clear();
+		activeIndex = -1;
 		activeBlueprint = null;
 		placedCount = 0;
 		totalCount = 0;
+	}
+
+	public static void clear() {
+		HologramRenderer.resetCircuitBreaker();
+		if (activeBlueprint != null) {
+			Blueprint prevBp = activeBlueprint;
+			BlockPos prevAnchor = anchorPos;
+			int prevRot = rotation;
+			UndoManager.push("Hapus Hologram", () -> {
+				activeBlueprint = prevBp;
+				anchorPos = prevAnchor;
+				rotation = prevRot;
+				syncPinFromActive(true);
+				updateProgress();
+				savePinnedToWorld();
+			});
+		}
+		PINNED.clear();
+		activeIndex = -1;
+		activeBlueprint = null;
+		placedCount = 0;
+		totalCount = 0;
+		savePinnedToWorld();
+	}
+
+	public static void savePinnedToWorld() {
+		List<SavedPin> out = new ArrayList<>();
+		for (PinnedBlueprint p : PINNED) {
+			if (p.blueprint == null) continue;
+			out.add(new SavedPin(p.blueprint.name, p.anchor.getX(), p.anchor.getY(), p.anchor.getZ(),
+					p.rotation, p.mirrored, p.visible, p.locked, p.layerOnly, p.currentLayer, p.palette));
+		}
+		WorldStorageManager.atomicWrite(
+				WorldStorageManager.getWorldDir().resolve("pinned-blueprints.json"),
+				GSON.toJson(out));
+	}
+
+	public static void loadPinnedFromWorld() {
+		PINNED.clear();
+		activeIndex = -1;
+		activeBlueprint = null;
+		Path file = WorldStorageManager.getWorldDir().resolve("pinned-blueprints.json");
+		if (!Files.exists(file)) return;
+		try {
+			SavedPin[] arr = GSON.fromJson(Files.readString(file), SavedPin[].class);
+			if (arr == null) return;
+			for (SavedPin sp : arr) {
+				if (PINNED.size() >= MAX_PINNED) break;
+				Blueprint bp = load(sp.name());
+				if (bp == null) continue;
+				PinnedBlueprint p = new PinnedBlueprint(bp, new BlockPos(sp.x(), sp.y(), sp.z()));
+				p.rotation = sp.rotation();
+				p.mirrored = sp.mirrored();
+				p.visible = sp.visible();
+				p.locked = sp.locked();
+				p.layerOnly = sp.layerOnly();
+				p.currentLayer = sp.currentLayer();
+				p.palette = sp.palette() != null ? sp.palette() : "default";
+				PINNED.add(p);
+			}
+			if (!PINNED.isEmpty()) {
+				activeIndex = 0;
+				loadActiveFromPin(PINNED.get(0));
+				updateProgress();
+			}
+		} catch (Exception e) {
+			WorldStorageManager.backupCorrupt(file);
+		}
 	}
 
 	public static void updateProgress() {
@@ -204,14 +494,50 @@ public final class BlueprintManager {
 		}
 		int placed = 0;
 		int total = bp.blocks.size();
+		int layerPlaced = 0;
+		int layerTotal = 0;
 		for (Blueprint.BlockEntry entry : bp.blocks) {
-			BlockPos pos = anchorPos.offset(entry.rotatedOffset(rotation, bp.size));
-			if (mc.level.getBlockState(pos).getBlock() == entry.state().getBlock()) {
-				placed++;
+			BlockPos pos = anchorPos.offset(entry.transformedOffset(rotation, mirrored, bp.size));
+			boolean match = mc.level.getBlockState(pos).getBlock() == entry.state().getBlock();
+			if (match) placed++;
+			if (entry.dy() == currentLayer) {
+				layerTotal++;
+				if (match) layerPlaced++;
 			}
 		}
 		placedCount = placed;
 		totalCount = total;
+
+		if (ModConfig.get().autoAdvanceLayer && layerOnly && layerTotal > 0 && layerPlaced == layerTotal && currentLayer < bp.size[1] - 1) {
+			currentLayer++;
+			UiSounds.playLayerComplete();
+		}
+	}
+
+	public static boolean isCurrentLayerMissingMaterials() {
+		Minecraft mc = Minecraft.getInstance();
+		if (activeBlueprint == null || mc.player == null || mc.level == null) return false;
+		Map<String, Integer> needed = new LinkedHashMap<>();
+		for (Blueprint.BlockEntry entry : activeBlueprint.blocks) {
+			if (layerOnly && entry.dy() != currentLayer) continue;
+			BlockPos pos = anchorPos.offset(entry.transformedOffset(rotation, mirrored, activeBlueprint.size));
+			if (mc.level.getBlockState(pos).getBlock() != entry.state().getBlock()) {
+				needed.merge(entry.blockId(), 1, Integer::sum);
+			}
+		}
+		if (needed.isEmpty()) return false;
+		Inventory inv = mc.player.getInventory();
+		Map<String, Integer> owned = new LinkedHashMap<>();
+		for (int i = 0; i < inv.getContainerSize(); i++) {
+			ItemStack st = inv.getItem(i);
+			if (st.isEmpty()) continue;
+			String id = BuiltInRegistries.BLOCK.getKey(Block.byItem(st.getItem())).toString();
+			owned.merge(id, st.getCount(), Integer::sum);
+		}
+		for (var e : needed.entrySet()) {
+			if (owned.getOrDefault(e.getKey(), 0) < e.getValue()) return true;
+		}
+		return false;
 	}
 
 	public static int getPlacedCount() {

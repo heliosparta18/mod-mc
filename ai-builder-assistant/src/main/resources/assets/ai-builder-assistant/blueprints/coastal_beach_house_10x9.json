@@ -1,0 +1,93 @@
+{
+  "id": "coastal_beach_house_10x9",
+  "name": "Coastal Beach House",
+  "category": "MODERN",
+  "license": "CC0",
+  "dimensions": {
+    "x": 10,
+    "y": 6,
+    "z": 9
+  },
+  "tags": [
+    "pantai",
+    "beach",
+    "coastal",
+    "rumah"
+  ],
+  "palette": {
+    "F": "minecraft:oak_planks",
+    "W": "minecraft:birch_planks",
+    "C": "minecraft:stripped_oak_log",
+    "G": "minecraft:light_blue_stained_glass_pane",
+    "R": "minecraft:oak_slab",
+    "L": "minecraft:lantern"
+  },
+  "layers": [
+    [
+      "FFFFFFFFFF",
+      "FFFFFFFFFF",
+      "FFFFFFFFFF",
+      "FFFFFFFFFF",
+      "FFFFFFFFFF",
+      "FFFFFFFFFF",
+      "FFFFFFFFFF",
+      "FFFFFFFFFF",
+      "FFFFFFFFFF"
+    ],
+    [
+      "CWWWW.WWWC",
+      "W........W",
+      "W........W",
+      "W........W",
+      "W........W",
+      "W........W",
+      "W........W",
+      "WL.......W",
+      "CWWWWWWWWC"
+    ],
+    [
+      "CWWWW.WWWC",
+      "W........W",
+      "W........W",
+      "W........W",
+      "G........G",
+      "W........W",
+      "W........W",
+      "W........W",
+      "CWWWWGWWWC"
+    ],
+    [
+      "CWWWWWWWWC",
+      "W........W",
+      "W........W",
+      "W........W",
+      "W........W",
+      "W........W",
+      "W........W",
+      "W........W",
+      "CWWWWWWWWC"
+    ],
+    [
+      "RRRRRRRRRR",
+      "RRRRRRRRRR",
+      "RRRRRRRRRR",
+      "RRRRRRRRRR",
+      "RRRRRRRRRR",
+      "RRRRRRRRRR",
+      "RRRRRRRRRR",
+      "RRRRRRRRRR",
+      "RRRRRRRRRR"
+    ],
+    [
+      "..........",
+      ".RRRRRRRR.",
+      ".RRRRRRRR.",
+      ".RRRRRRRR.",
+      ".RRRRRRRR.",
+      ".RRRRRRRR.",
+      ".RRRRRRRR.",
+      ".RRRRRRRR.",
+      ".........."
+    ]
+  ]
+}
