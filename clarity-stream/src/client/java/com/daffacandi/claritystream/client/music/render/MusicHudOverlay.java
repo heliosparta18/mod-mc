@@ -192,7 +192,10 @@ public final class MusicHudOverlay {
 
 		float beatPulse = musicCfg.lyricGlowBeat ? Math.min(1.0f, 0.35f + smoothedWaves[0] * 0.65f) : 0.45f;
 		int accentRgb;
-		if (musicCfg.targetGrad(3).enabled) {
+		ClarityThemeConfig tc = ClarityThemeConfig.get();
+		if (tc.dynamicEngineEnabled) {
+			accentRgb = DynamicColorResolver.resolve(tc.lyricsAndHud, 0.5f, smoothedWaves) & 0x00FFFFFF;
+		} else if (musicCfg.targetGrad(3).enabled) {
 			accentRgb = ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(3), 0.5f, musicCfg.gradientSpeed, true) & 0x00FFFFFF;
 		} else if (musicCfg.lyricColor == 0) {
 			float hue = (System.currentTimeMillis() % 4000L) / 4000.0f;
