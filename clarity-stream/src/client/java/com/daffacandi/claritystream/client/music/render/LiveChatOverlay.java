@@ -29,6 +29,12 @@ public final class LiveChatOverlay {
 			animatedAlpha = 0.0f;
 			return;
 		}
+		String chatStatus = LiveChatManager.get().status();
+		boolean disconnected = chatStatus == null || chatStatus.toLowerCase(java.util.Locale.ROOT).contains("disconnect");
+		if (mCfg.autoHideDisconnectedChat && disconnected && LiveChatManager.get().messages().isEmpty()) {
+			animatedAlpha = GlassAnimator.step(animatedAlpha, 0.0f, 12.0f);
+			if (animatedAlpha <= 0.01f) return;
+		}
 		Minecraft mc = Minecraft.getInstance();
 		float target = (mc.options.hideGui || (mCfg.hideInF3 && mc.getDebugOverlay().showDebugScreen()) || mc.screen != null)
 				? 0.0f : 1.0f;

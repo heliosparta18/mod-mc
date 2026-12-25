@@ -48,6 +48,12 @@ public final class MusicConfig {
 	public String resolverApiUrl = "";
 	public String resolverApiKey = "";
 
+	// UI Bubble SFX & Streamer HUD QoL
+	public boolean uiBubbleSfx = true;
+	public boolean uiHoverSfx = false;
+	public float uiSfxVolume = 0.65f;
+	public boolean autoHideDisconnectedChat = true;
+
 	// Saved favorite tracks (persistent across sessions)
 	public java.util.List<SavedTrack> favorites = new java.util.ArrayList<>();
 
@@ -297,5 +303,6 @@ public final class MusicConfig {
 		if (resolverApiKey == null) {
 			resolverApiKey = "";
 		}
+		uiSfxVolume = Math.max(0.0f, Math.min(1.0f, uiSfxVolume));
 	}
 }

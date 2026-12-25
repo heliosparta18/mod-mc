@@ -1,6 +1,7 @@
 package com.daffacandi.claritystream.client.music.render;
 
 import com.daffacandi.claritystream.client.config.GlassConfig;
+import com.daffacandi.claritystream.client.music.audio.BubbleSfxEngine;
 import com.daffacandi.claritystream.client.music.audio.HybridMusicProvider;
 import com.daffacandi.claritystream.client.music.audio.MusicProvider;
 import com.daffacandi.claritystream.client.music.audio.OnlineMusicProvider;
@@ -67,6 +68,10 @@ public final class MusicExpandedScreen extends Screen {
 	private long queuedFeedbackUntilMs = 0L;
 	private String settingsToast = "";
 	private long settingsToastUntilMs = 0L;
+	private final UIAnimationEngine anim = new UIAnimationEngine();
+	private final UIAnimationEngine.SpringFloat springTabX = new UIAnimationEngine.SpringFloat(0f, 320f, 24f);
+	private final UIAnimationEngine.SpringFloat springTabW = new UIAnimationEngine.SpringFloat(38f, 320f, 24f);
+	private boolean tabSpringInit = false;
 
 	private static final int[] LETTER_COLORS = {
 			0x00000000, 0xFFFFFFFF, 0xFFEF4444, 0xFFF97316, 0xFFFACC15, 0xFF4ADE80, 0xFF2DD4BF, 0xFF60A5FA,
@@ -164,6 +169,7 @@ public final class MusicExpandedScreen extends Screen {
 		}
 
 		GlassAnimator.tickFrame();
+		anim.beginFrame();
 		openAnim = GlassAnimator.step(openAnim, 1.0f, 16.0f);
 
 		GlassConfig glassCfg = GlassConfig.get();
@@ -217,15 +223,38 @@ public final class MusicExpandedScreen extends Screen {
 		// Subtle horizontal hairline divider under tabs
 		g.fill(px + 12, py + 50, px + panelW - 12, py + 51, withAlpha(0x28FFFFFF, openAnim));
 
-		// 2. Tabs Row (Online / Lokal / Playlist / EQ / Style / Chat / SociaBuzz)
+		// 2. Tabs Row (Online / Lokal / Playlist / EQ / Style / Chat / SociaBuzz) with sliding spring pill
 		int tabY = py + 32;
-		renderPillTab(g, px + 12, tabY, 38, 16, "Online", activeTab == TabMode.ONLINE, inside(mouseX, mouseY, px + 12, tabY, 38, 16), openAnim);
-		renderPillTab(g, px + 52, tabY, 34, 16, "Lokal", activeTab == TabMode.LOCAL, inside(mouseX, mouseY, px + 52, tabY, 34, 16), openAnim);
-		renderPillTab(g, px + 88, tabY, 44, 16, "Playlist", activeTab == TabMode.PLAYLIST, inside(mouseX, mouseY, px + 88, tabY, 44, 16), openAnim);
-		renderPillTab(g, px + 134, tabY, 22, 16, "EQ", activeTab == TabMode.AUDIO_EQ, inside(mouseX, mouseY, px + 134, tabY, 22, 16), openAnim);
-		renderPillTab(g, px + 158, tabY, 32, 16, "Style", activeTab == TabMode.STYLE, inside(mouseX, mouseY, px + 158, tabY, 32, 16), openAnim);
-		renderPillTab(g, px + 192, tabY, 30, 16, "Chat", activeTab == TabMode.LIVE_CHAT, inside(mouseX, mouseY, px + 192, tabY, 30, 16), openAnim);
-		renderPillTab(g, px + 224, tabY, 52, 16, "SociaBuzz", activeTab == TabMode.SOCIABUZZ, inside(mouseX, mouseY, px + 224, tabY, 52, 16), openAnim);
+		int[] tX = { px + 12, px + 52, px + 88, px + 134, px + 158, px + 192, px + 224 };
+		int[] tW = { 38, 34, 44, 22, 32, 30, 52 };
+		String[] tLabels = { "Online", "Lokal", "Playlist", "EQ", "Style", "Chat", "SociaBuzz" };
+		TabMode[] tModes = { TabMode.ONLINE, TabMode.LOCAL, TabMode.PLAYLIST, TabMode.AUDIO_EQ, TabMode.STYLE, TabMode.LIVE_CHAT, TabMode.SOCIABUZZ };
+		int selTabIdx = -1;
+		for (int ti = 0; ti < tModes.length; ti++) {
+			if (activeTab == tModes[ti]) selTabIdx = ti;
+		}
+		if (selTabIdx >= 0) {
+			if (!tabSpringInit) {
+				springTabX.snap(tX[selTabIdx]);
+				springTabW.snap(tW[selTabIdx]);
+				tabSpringInit = true;
+			}
+			float sx = springTabX.step(tX[selTabIdx], anim.dt());
+			float sw = springTabW.step(tW[selTabIdx], anim.dt());
+			GlassRenderer.renderGlassPanelWithColor(g, Math.round(sx), tabY, Math.round(sw), 16, 8.0f,
+					withAlpha(0xF5FFFFFF, openAnim), 0.35f * openAnim);
+		}
+		for (int ti = 0; ti < tModes.length; ti++) {
+			boolean sel = activeTab == tModes[ti];
+			boolean hov = inside(mouseX, mouseY, tX[ti], tabY, tW[ti], 16);
+			if (!sel && hov) {
+				GlassRenderer.renderGlassPanelWithColor(g, tX[ti], tabY, tW[ti], 16, 8.0f,
+						withAlpha(0x36FFFFFF, openAnim), 0.15f * openAnim);
+			}
+			int tw = font.width(tLabels[ti]);
+			g.drawString(font, tLabels[ti], tX[ti] + (tW[ti] - tw) / 2, tabY + 4,
+					sel ? 0xFF141820 : (hov ? 0xFFFFFFFF : titleColor), false);
+		}
 
 		// 3. Left Column: Queue / Recommendations / EQ / Style / Live Chat / SociaBuzz
 		int leftX = px + 12;
@@ -531,6 +560,10 @@ public final class MusicExpandedScreen extends Screen {
 		if (activeTab == TabMode.ONLINE && isSourceDropdownOpen) {
 			renderSourceDropdownPopup(g, leftX, bodyY, mouseX, mouseY, titleColor, subColor);
 		}
+		// Render cursor-origin liquid click ripples clipped inside the main panel
+		g.enableScissor(px, py, px + panelW, py + PANEL_H);
+		anim.renderRipples(g, openAnim);
+		g.disableScissor();
 	}
 
 	private void renderEqLeftPanel(GuiGraphics g, MusicGlassRenderer renderer, int x, int y, int titleCol, int subCol) {
@@ -908,6 +941,10 @@ public final class MusicExpandedScreen extends Screen {
 		int py = panelTop();
 		int leftX = px + 12;
 		int bodyY = py + 54;
+		if (event.button() == 0 && inside(mx, my, px, py, panelW, PANEL_H)) {
+			anim.spawnRipple(mx, my, 24.0f, 0xFFFFFF);
+			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+		}
 
 		// 0. Dropdown popup intercepts ALL clicks first (anti-click-through)
 		if (activeTab == TabMode.ONLINE && isSourceDropdownOpen && event.button() == 0) {
@@ -1683,8 +1720,9 @@ public final class MusicExpandedScreen extends Screen {
 		g.drawString(font, Math.round(gCfg.blurRadius) + "", ix + iw - 34, y + 63, titleCol, false);
 		renderWhitePill(g, ix + iw - 18, y + 60, 18, 14, "+", inside(mx, my, ix + iw - 18, y + 60, 18, 14), openAnim);
 
-		// Smooth transition toggle
-		renderWhitePill(g, ix, y + 79, iw, 15, "Animasi: " + (gCfg.smoothTransition ? "Halus" : "Instan"),
+		// Bubble SFX toggle
+		renderWhitePill(g, ix, y + 79, iw, 15,
+				"Bubble SFX: " + (mCfg.uiBubbleSfx ? "ON" : "OFF") + " (" + Math.round(mCfg.uiSfxVolume * 100) + "%)",
 				inside(mx, my, ix, y + 79, iw, 15), openAnim);
 
 		// Resolver mode status
@@ -1809,8 +1847,9 @@ public final class MusicExpandedScreen extends Screen {
 			return true;
 		}
 		if (inside(mx, my, ix, bodyY + 79, iw, 15)) {
-			gCfg.smoothTransition = !gCfg.smoothTransition;
-			gCfg.save();
+			mCfg.uiBubbleSfx = !mCfg.uiBubbleSfx;
+			mCfg.save();
+			BubbleSfxEngine.get().play(mCfg.uiBubbleSfx ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
 			return true;
 		}
 		if (inside(mx, my, ix, bodyY + 114, iw, 16)) {
