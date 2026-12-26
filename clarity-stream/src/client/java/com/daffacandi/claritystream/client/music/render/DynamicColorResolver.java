@@ -22,6 +22,11 @@ public final class DynamicColorResolver {
 	private static int resolveInternal(ClarityThemeConfig.TargetConfig cfg, int barIdx, int barCount, float[] spectrum) {
 		float op = Math.max(0.05f, Math.min(1.0f, cfg.opacity));
 		int alpha = Math.round(op * 255.0f);
+		ClarityThemeConfig tc = ClarityThemeConfig.get();
+		if (tc.isRgbAmbient() && (cfg == tc.cardBorder || cfg == tc.accentAndControls || cfg == tc.waveformAndVisualizer)) {
+			float offset = barCount > 1 && barIdx >= 0 ? (barIdx / (float) barCount) * 0.35f : (cfg == tc.cardBorder ? 0.12f : 0.0f);
+			return ClarityThemeConfig.sampleRgbAccent(offset, op);
+		}
 		int rgb;
 
 		if (cfg.mode == ClarityThemeConfig.ColorMode.EQUALIZER_REACTIVE && cfg.eqConfig != null) {

@@ -459,7 +459,9 @@ public final class SociaBuzzManager implements AutoCloseable {
 							try (BufferedReader br = new BufferedReader(new InputStreamReader(urlProc.getInputStream(), StandardCharsets.UTF_8))) {
 								streamUrl = br.readLine();
 							}
-							urlProc.waitFor();
+							if (!urlProc.waitFor(15, java.util.concurrent.TimeUnit.SECONDS)) {
+			urlProc.destroyForcibly();
+		}
 							mediaYtDlp = null;
 							if (streamUrl != null && streamUrl.startsWith("http")
 									&& "https://www.youtube.com/watch?v=lqYQXIt4SpA".equals(youtubeUrl)) {

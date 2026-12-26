@@ -991,7 +991,7 @@ public final class OnlineSourceFetcher implements AutoCloseable {
 					}
 				}
 			} catch (Exception e) {
-				try { Files.deleteIfExists(tmp); } catch (Exception ignored) {}
+				try { Files.deleteIfExists(tmp); } catch (Exception delEx) { LOGGER.debug("[ClarityCache] Temp delete failed {}: {}", tmp, delEx.getMessage()); }
 				LOGGER.debug("[ClarityCache] Skip cache {}: {}", safe, e.getMessage());
 			} finally {
 				downloadingCache.remove(safe);

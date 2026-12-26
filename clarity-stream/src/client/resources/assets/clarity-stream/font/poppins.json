@@ -1,0 +1,15 @@
+{
+  "providers": [
+    {
+      "type": "ttf",
+      "file": "clarity-stream:poppins_semibold.ttf",
+      "shift": [0.0, 0.5],
+      "size": 9.0,
+      "oversample": 3.0
+    },
+    {
+      "type": "reference",
+      "id": "minecraft:include/default"
+    }
+  ]
+}

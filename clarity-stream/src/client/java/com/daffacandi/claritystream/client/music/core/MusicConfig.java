@@ -19,6 +19,8 @@ public final class MusicConfig {
 	public HudCorner corner = HudCorner.BOTTOM_RIGHT;
 	public SourceMode sourceMode = SourceMode.HYBRID;
 	public HudStyle hudStyle = HudStyle.VINYL_WAVE;
+	public boolean showNowPlayingHud = true;
+	public float hudScale = 1.0f;
 	public boolean showLyrics = true;
 	public int offsetX = 12;
 	public int offsetY = 12;
@@ -116,7 +118,7 @@ public final class MusicConfig {
 	public boolean autoHideDisconnectedChat = true;
 	public boolean autoDucking = true;
 	public boolean chatSongRequestEnabled = false;
-	public boolean shuffleEnabled = false;
+	public boolean shuffleEnabled = true;
 	public RepeatMode repeatMode = RepeatMode.OFF;
 	public String eqPreset = "Flat";
 	public java.util.List<String> searchHistory = new java.util.ArrayList<>();
@@ -140,10 +142,51 @@ public final class MusicConfig {
 	public void addPlayHistory(SavedTrack track) {
 		if (track == null || track.id == null || track.id.isBlank()) return;
 		if (playHistory == null) playHistory = new java.util.ArrayList<>();
-		playHistory.removeIf(t -> t != null && track.id.equals(t.id));
+		long now = System.currentTimeMillis();
+		SavedTrack existing = null;
+		for (int i = 0; i < playHistory.size(); i++) {
+			SavedTrack t = playHistory.get(i);
+			if (t != null && track.id.equals(t.id)) {
+				existing = playHistory.remove(i);
+				break;
+			}
+		}
+		if (existing != null) {
+			track.playCount = existing.playCount + 1;
+			track.skipCount = existing.skipCount;
+		} else {
+			track.playCount = Math.max(1, track.playCount + 1);
+		}
+		track.lastPlayedAt = now;
 		playHistory.add(0, track);
 		while (playHistory.size() > 50) playHistory.remove(playHistory.size() - 1);
 		save();
+	}
+
+	public void recordTrackSkip(String trackId) {
+		if (trackId == null || trackId.isBlank() || playHistory == null) return;
+		for (SavedTrack t : playHistory) {
+			if (t != null && trackId.equals(t.id)) {
+				t.skipCount++;
+				save();
+				return;
+			}
+		}
+	}
+
+	public java.util.List<SavedTrack> getRecommendedTracks(int limit) {
+		if (playHistory == null || playHistory.isEmpty()) return java.util.List.of();
+		long now = System.currentTimeMillis();
+		java.util.List<SavedTrack> sorted = new java.util.ArrayList<>(playHistory);
+		sorted.sort((a, b) -> Double.compare(scoreTrack(b, now), scoreTrack(a, now)));
+		return sorted.size() > limit ? new java.util.ArrayList<>(sorted.subList(0, limit)) : sorted;
+	}
+
+	private static double scoreTrack(SavedTrack t, long now) {
+		if (t == null) return -999.0;
+		double hoursAgo = Math.max(0.0, (now - t.lastPlayedAt) / 3_600_000.0);
+		double recencyBoost = hoursAgo < 24.0 ? (3.0 - (hoursAgo / 8.0)) : (hoursAgo > 168.0 ? 1.2 : 0.4);
+		return (t.playCount * 2.0) + recencyBoost - (t.skipCount * 1.5);
 	}
 
 	// Saved favorite tracks (persistent across sessions)
@@ -158,6 +201,9 @@ public final class MusicConfig {
 		public String artist = "";
 		public String url = "";
 		public long durationMs = 0L;
+		public int playCount = 0;
+		public long lastPlayedAt = 0L;
+		public int skipCount = 0;
 
 		public SavedTrack() {}
 
@@ -339,7 +385,13 @@ public final class MusicConfig {
 		clamp();
 		try {
 			Files.createDirectories(CONFIG_PATH.getParent());
-			Files.writeString(CONFIG_PATH, GSON.toJson(this));
+			Path tmp = CONFIG_PATH.resolveSibling(CONFIG_PATH.getFileName() + ".tmp");
+			Files.writeString(tmp, GSON.toJson(this));
+			try {
+				Files.move(tmp, CONFIG_PATH, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+			} catch (IOException atomicEx) {
+				Files.move(tmp, CONFIG_PATH, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			}
 		} catch (IOException ignored) {
 		}
 	}

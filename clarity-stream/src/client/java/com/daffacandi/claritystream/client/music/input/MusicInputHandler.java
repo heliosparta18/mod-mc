@@ -22,8 +22,6 @@ public final class MusicInputHandler {
 	private static KeyMapping playPauseKey;
 	private static KeyMapping nextTrackKey;
 	private static KeyMapping prevTrackKey;
-	private static KeyMapping volumeUpKey;
-	private static KeyMapping volumeDownKey;
 	private static KeyMapping toggleExpandKey;
 
 	private MusicInputHandler() {
@@ -36,8 +34,6 @@ public final class MusicInputHandler {
 		playPauseKey = registerKey("key.liquidglass.music.play_pause", GLFW.GLFW_KEY_P, category);
 		nextTrackKey = registerKey("key.liquidglass.music.next", GLFW.GLFW_KEY_RIGHT_BRACKET, category);
 		prevTrackKey = registerKey("key.liquidglass.music.prev", GLFW.GLFW_KEY_LEFT_BRACKET, category);
-		volumeUpKey = registerKey("key.liquidglass.music.vol_up", GLFW.GLFW_KEY_EQUAL, category);
-		volumeDownKey = registerKey("key.liquidglass.music.vol_down", GLFW.GLFW_KEY_MINUS, category);
 		toggleExpandKey = registerKey("key.liquidglass.music.expand", GLFW.GLFW_KEY_N, category);
 
 		ClientTickEvents.END_CLIENT_TICK.register(MusicInputHandler::onClientTick);
@@ -55,11 +51,13 @@ public final class MusicInputHandler {
 	private static void onClientTick(Minecraft mc) {
 		MusicManager manager = MusicManager.get();
 
+		// Both M and N open/close MusicExpandedScreen WITHOUT stopping/killing audio playback
 		while (toggleModuleKey.consumeClick()) {
-			manager.toggleEnabled();
-			if (manager.hudState() == HudState.DISABLED && mc.screen instanceof MusicExpandedScreen) {
-				mc.screen.onClose();
-			}
+			openOrCloseScreen(mc, manager);
+		}
+
+		while (toggleExpandKey.consumeClick()) {
+			openOrCloseScreen(mc, manager);
 		}
 
 		if (manager.hudState() == HudState.DISABLED) {
@@ -83,19 +81,17 @@ public final class MusicInputHandler {
 				provider.previous();
 			}
 		}
-		while (volumeUpKey.consumeClick()) {
-			manager.adjustVolume(VOLUME_STEP);
-		}
-		while (volumeDownKey.consumeClick()) {
-			manager.adjustVolume(-VOLUME_STEP);
-		}
-		while (toggleExpandKey.consumeClick()) {
-			if (mc.screen instanceof MusicExpandedScreen) {
-				mc.screen.onClose();
-			} else if (mc.screen == null) {
-				manager.setHudState(HudState.EXPANDED_OVERLAY);
-				mc.setScreen(new MusicExpandedScreen());
+	}
+
+	private static void openOrCloseScreen(Minecraft mc, MusicManager manager) {
+		if (mc.screen instanceof MusicExpandedScreen) {
+			mc.screen.onClose();
+		} else if (mc.screen == null) {
+			if (manager.hudState() == HudState.DISABLED) {
+				manager.enable();
 			}
+			manager.setHudState(HudState.EXPANDED_OVERLAY);
+			mc.setScreen(new MusicExpandedScreen());
 		}
 	}
 
@@ -103,8 +99,5 @@ public final class MusicInputHandler {
 		while (playPauseKey.consumeClick()) {}
 		while (nextTrackKey.consumeClick()) {}
 		while (prevTrackKey.consumeClick()) {}
-		while (volumeUpKey.consumeClick()) {}
-		while (volumeDownKey.consumeClick()) {}
-		while (toggleExpandKey.consumeClick()) {}
 	}
 }

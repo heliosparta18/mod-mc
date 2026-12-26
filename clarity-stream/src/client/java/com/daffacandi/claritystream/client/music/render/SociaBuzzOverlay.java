@@ -83,7 +83,7 @@ public final class SociaBuzzOverlay {
 				GlassRenderer.renderGlassPanelWithColor(g, bx - 6, by - 3, textW + 18, 14, 7.0f, 0xB80B0E14, 0.2f);
 			}
 			g.fill(bx, by + 2, bx + 4, by + 6, dotCol);
-			g.drawString(font, badge, bx + 7, by, 0xFFF8FAFC, true);
+			g.drawString(font, ClarityFont.text(badge), bx + 7, by, 0xFFF8FAFC, true);
 		}
 
 		// Poll video frame when MediaShare is running
@@ -147,13 +147,18 @@ public final class SociaBuzzOverlay {
 				: Math.max(46, (screenH - boxH) / 2 - 16);
 
 		renderer.renderPanel(g, px, py, boxW, boxH, alertAlpha * 0.94f, 10.0f, glassCfg);
-		// Gradient accent banner strip on top
-		GradientRenderer.fillHorizontalGradient(g, px + 6, py + 5, boxW - 12, 12, grad, mCfg.gradientSpeed, alertAlpha * 0.9f);
-		g.drawString(font, banner, px + (boxW - font.width(banner)) / 2, py + 7, withAlpha(0xFFFFFFFF, alertAlpha), true);
-		g.drawString(font, amountLine, px + (boxW - font.width(amountLine)) / 2, py + 21, withAlpha(0xFF4ADE80, alertAlpha), true);
-		for (int i = 0; i < lineCount; i++) {
-			int lw = font.width(msgLines.get(i));
-			g.drawString(font, msgLines.get(i), px + (boxW - lw) / 2, py + 33 + i * 10, withAlpha(0xFFF8FAFC, alertAlpha), true);
+		g.enableScissor(px + 2, py + 2, px + boxW - 2, py + boxH - 2);
+		try {
+			// Gradient accent banner strip on top
+			GradientRenderer.fillHorizontalGradient(g, px + 6, py + 5, boxW - 12, 12, grad, mCfg.gradientSpeed, alertAlpha * 0.9f);
+			g.drawString(font, ClarityFont.text(banner), px + (boxW - font.width(banner)) / 2, py + 7, withAlpha(0xFFFFFFFF, alertAlpha), true);
+			g.drawString(font, ClarityFont.text(amountLine), px + (boxW - font.width(amountLine)) / 2, py + 21, withAlpha(0xFF4ADE80, alertAlpha), true);
+			for (int i = 0; i < lineCount; i++) {
+				int lw = font.width(msgLines.get(i));
+				g.drawString(font, msgLines.get(i), px + (boxW - lw) / 2, py + 33 + i * 10, withAlpha(0xFFF8FAFC, alertAlpha), true);
+			}
+		} finally {
+			g.disableScissor();
 		}
 	}
 
@@ -191,18 +196,23 @@ public final class SociaBuzzOverlay {
 		}
 
 		// Single clean info block (NEVER duplicated in Dynamic Island or Alert Card)
-		int ty = barY + 5;
-		String hTrim = trim(font, header, boxW - 16);
-		g.drawString(font, hTrim, px + (boxW - font.width(hTrim)) / 2, ty, withAlpha(0xFFFACC15, mediaAlpha), true);
-		ty += 11;
-		if (!msg.isEmpty()) {
-			String mTrim = trim(font, msg, boxW - 16);
-			g.drawString(font, mTrim, px + (boxW - font.width(mTrim)) / 2, ty, withAlpha(0xFFF8FAFC, mediaAlpha), true);
+		g.enableScissor(px + 4, barY + 2, px + boxW - 4, mediaY + boxH - 2);
+		try {
+			int ty = barY + 5;
+			String hTrim = trim(font, header, boxW - 16);
+			g.drawString(font, ClarityFont.text(hTrim), px + (boxW - font.width(hTrim)) / 2, ty, withAlpha(0xFFFACC15, mediaAlpha), true);
 			ty += 11;
-		}
-		if (!videoTitle.isEmpty()) {
-			String vTrim = trim(font, videoTitle, boxW - 16);
-			g.drawString(font, vTrim, px + 8, ty, withAlpha(0xFF94A3B8, mediaAlpha), false);
+			if (!msg.isEmpty()) {
+				String mTrim = trim(font, msg, boxW - 16);
+				g.drawString(font, ClarityFont.text(mTrim), px + (boxW - font.width(mTrim)) / 2, ty, withAlpha(0xFFF8FAFC, mediaAlpha), true);
+				ty += 11;
+			}
+			if (!videoTitle.isEmpty()) {
+				String vTrim = trim(font, videoTitle, boxW - 16);
+				g.drawString(font, ClarityFont.text(vTrim), px + (boxW - font.width(vTrim)) / 2, ty, withAlpha(0xFFF8FAFC, mediaAlpha), true);
+			}
+		} finally {
+			g.disableScissor();
 		}
 	}
 
@@ -215,36 +225,41 @@ public final class SociaBuzzOverlay {
 		String pctStr = String.format(Locale.ROOT, "%.1f%%", pct * 100.0f);
 		String numLine = ID_NUM.format(Math.round(displayGoal)) + " / " + ID_NUM.format(target) + " (" + pctStr + ")";
 
-		int barW = 136;
-		int boxH = 30;
+		int barW = 148;
+		int boxH = 34;
 		int px = switch (mCfg.goalPosition) {
 			case BOTTOM_LEFT -> 12;
-			case RIGHT_HOTBAR -> Math.min(screenW - barW - 10, (screenW / 2) + 98);
-			case TOP_RIGHT, BOTTOM_RIGHT -> Math.max(10, screenW - barW - 12);
+			case RIGHT_HOTBAR -> Math.min(screenW - barW - 14, (screenW / 2) + 98);
+			case TOP_RIGHT, BOTTOM_RIGHT -> Math.max(12, screenW - barW - 14);
 		};
 		int py = switch (mCfg.goalPosition) {
 			case TOP_RIGHT -> 28;
-			case RIGHT_HOTBAR -> Math.max(10, screenH - 36);
+			case RIGHT_HOTBAR -> Math.max(10, screenH - 40);
 			case BOTTOM_LEFT, BOTTOM_RIGHT -> Math.max(10, screenH - boxH - 12);
 		};
 
-		if (mCfg.goalBoxBg) {
-			renderer.renderPanel(g, px - 5, py - 4, barW + 10, boxH + 6, goalAlpha * 0.80f, 8.0f, glassCfg);
-		}
-		String title = trim(font, mCfg.goalTitle, barW);
-		g.drawString(font, title, px + (barW - font.width(title)) / 2, py, withAlpha(0xFF4ADE80, goalAlpha), true);
+		// Minimalist dark glass capsule with solid 1px hairline border (NO gradients)
+		GlassRenderer.renderGlassPanelWithColor(g, px - 6, py - 5, barW + 12, boxH + 8, 9.0f,
+				withAlpha(0x33FFFFFF, goalAlpha), 0.0f);
+		GlassRenderer.renderGlassPanelWithColor(g, px - 5, py - 4, barW + 10, boxH + 6, 8.0f,
+				withAlpha(0xC80E121A, goalAlpha), 0.25f * goalAlpha);
 
-		// Clean slim 5px rounded progress bar with 2-color green gradient
-		int trackY = py + 11;
-		g.fill(px, trackY, px + barW, trackY + 5, withAlpha(0x77000000, goalAlpha));
+		String title = trim(font, mCfg.goalTitle, barW - 36);
+		g.drawString(font, ClarityFont.text(title), px, py + 1, withAlpha(0xFFF8FAFC, goalAlpha), false);
+		g.drawString(font, ClarityFont.text(pctStr), px + barW - font.width(pctStr), py + 1, withAlpha(0xFF38BDF8, goalAlpha), false);
+
+		// Flat solid progress bar (NO green-yellow gradient)
+		int trackY = py + 13;
+		GlassRenderer.renderGlassPanelWithColor(g, px, trackY, barW, 4, 2.0f,
+				withAlpha(0x33FFFFFF, goalAlpha), 0.0f);
 		int fillW = Math.round(barW * pct);
 		if (fillW > 0) {
-			ClarityGradientTheme.GradientPreset goalGrad = new ClarityGradientTheme.GradientPreset(
-					"Goal", 0xFF22C55E, 0xFF84CC16, 0xFF22C55E, ClarityGradientTheme.ColorMode.LINEAR_2_STOP);
-			GradientRenderer.fillHorizontalGradient(g, px, trackY, fillW, 5, goalGrad, 1.0f, goalAlpha);
+			GlassRenderer.renderGlassPanelWithColor(g, px, trackY, Math.max(4, fillW), 4, 2.0f,
+					withAlpha(0xFF38BDF8, goalAlpha), 0.0f);
 		}
-		String numTrim = trim(font, numLine, barW + 8);
-		g.drawString(font, numTrim, px + (barW - font.width(numTrim)) / 2, trackY + 8, withAlpha(0xFFFACC15, goalAlpha), true);
+		String numOnly = ID_NUM.format(Math.round(displayGoal)) + " / " + ID_NUM.format(target);
+		String numTrim = trim(font, numOnly, barW);
+		g.drawString(font, ClarityFont.text(numTrim), px, trackY + 8, withAlpha(0xFFCBD5E1, goalAlpha), false);
 	}
 
 	private static void uploadVideoFrame(Minecraft mc, byte[] rgba) {
@@ -267,6 +282,18 @@ public final class SociaBuzzOverlay {
 			}
 		}
 		videoTexture.upload();
+	}
+
+	public static void close() {
+		hasFrame = false;
+		if (videoTexture != null) {
+			videoTexture.close();
+			videoTexture = null;
+		}
+		if (videoImage != null) {
+			videoImage.close();
+			videoImage = null;
+		}
 	}
 
 	private static String trim(Font font, String s, int maxW) {

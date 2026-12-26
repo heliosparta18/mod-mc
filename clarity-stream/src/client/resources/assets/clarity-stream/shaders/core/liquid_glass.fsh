@@ -42,7 +42,7 @@ float field(vec2 p, vec2 b, float r, out vec2 n) {
 }
 
 vec3 sampleBg(vec2 px, vec2 screenSize) {
-    return texture(Sampler0, clamp(px / screenSize, vec2(0.001), vec2(0.999))).rgb;
+    return texture(Sampler0, clamp(px / max(screenSize, vec2(1.0)), vec2(0.001), vec2(0.999))).rgb;
 }
 
 vec3 envAt(vec3 rw, vec2 px, vec2 screenSize) {

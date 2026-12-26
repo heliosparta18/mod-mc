@@ -55,6 +55,8 @@ public final class OnlineMusicProvider implements MusicProvider {
 	private volatile List<SearchResult> results = List.of();
 	private volatile List<TrackState.TrackSummary> summaryCache = List.of();
 	private volatile int currentIndex = -1;
+	@Nullable
+	private volatile SearchResult currentPlayingItem = null;
 	private volatile long currentDurationMs = 0L;
 	private volatile boolean buffering = false;
 	private volatile long errorExpiresAtMs = 0L;
@@ -150,12 +152,9 @@ public final class OnlineMusicProvider implements MusicProvider {
 					rawId, item.providerId(), item.badgeCode(), item.badgeColor(),
 					item.title(), item.artist(), item.url(), artworkUrls.get(item.id()), item.durationMs()));
 		}
-		int idx = results.indexOf(item);
-		if (idx >= 0) {
-			playIndex(idx);
-			return;
-		}
 		this.currentIndex = -1;
+		this.currentPlayingItem = item;
+		recordRecentTrack(item.id(), item.title());
 		long seq = playSeq.incrementAndGet();
 		this.lastError = null;
 		this.errorExpiresAtMs = 0L;
@@ -206,22 +205,135 @@ public final class OnlineMusicProvider implements MusicProvider {
 		onResults.accept(this.results);
 	}
 
-	private static String dedupKey(String title, String artist) {
-		String t = (title == null ? "" : title)
-				.toLowerCase(java.util.Locale.ROOT)
-				.replaceAll("\\([^)]*\\)|\\[[^]]*]", "")
+	private static final int PLAYED_HISTORY_MAX = 50;
+	private static final java.util.LinkedHashSet<String> PLAYED_HISTORY_IDS = new java.util.LinkedHashSet<>();
+	private static final java.util.Deque<String> RECENT_NORM_TITLES = new java.util.ArrayDeque<>();
+	private static final java.util.Deque<String[]> RECENT_WORD_SETS = new java.util.ArrayDeque<>();
+	private static final Object RECENT_LOCK = new Object();
+	private final java.util.concurrent.atomic.AtomicInteger consecutiveErrors = new java.util.concurrent.atomic.AtomicInteger(0);
+
+	private static String normalizeTitleCore(String title) {
+		if (title == null) return "";
+		String t = title.toLowerCase(java.util.Locale.ROOT)
+				.replaceAll("\\([^)]*\\)|\\[[^]]*]", " ")
+				.replaceAll("\\b(lyrics?|lirik|official\\s*(audio|video|music\\s*video|lyric\\s*video)?|remix|slowed|reverb|sped\\s*up|karaoke|instrumental|live|acoustic|cover|hd|4k|hq|audio|video|feat\\.?|ft\\.?)\\b", " ")
 				.replaceAll("[^a-z0-9]", "");
+		return t;
+	}
+
+	private static String dedupKey(String title, String artist) {
+		String t = normalizeTitleCore(title);
 		String a = (artist == null ? "" : artist)
 				.toLowerCase(java.util.Locale.ROOT)
+				.replaceAll("\\b(vevo|music|lyrics?|official|topic|rap|records?)\\b", "")
 				.replaceAll("[^a-z0-9]", "");
 		if (t.isEmpty()) return "";
-		return t + "|" + (a.length() > 14 ? a.substring(0, 14) : a);
+		return t + "|" + a;
+	}
+
+	private static void recordRecentTrack(@Nullable String id, String title) {
+		synchronized (RECENT_LOCK) {
+			if (id != null && !id.isBlank()) {
+				PLAYED_HISTORY_IDS.remove(id);
+				PLAYED_HISTORY_IDS.add(id);
+				while (PLAYED_HISTORY_IDS.size() > PLAYED_HISTORY_MAX) {
+					var it = PLAYED_HISTORY_IDS.iterator();
+					it.next();
+					it.remove();
+				}
+			}
+			String core = normalizeTitleCore(title);
+			if (!core.isEmpty()) {
+				RECENT_NORM_TITLES.remove(core);
+				RECENT_NORM_TITLES.addLast(core);
+				while (RECENT_NORM_TITLES.size() > PLAYED_HISTORY_MAX) {
+					RECENT_NORM_TITLES.removeFirst();
+				}
+			}
+			String[] words = normalizeWords(title);
+			if (words.length > 0) {
+				RECENT_WORD_SETS.addLast(words);
+				while (RECENT_WORD_SETS.size() > PLAYED_HISTORY_MAX) {
+					RECENT_WORD_SETS.removeFirst();
+				}
+			}
+		}
+	}
+
+	private static int playedHistorySize() {
+		synchronized (RECENT_LOCK) {
+			return Math.max(PLAYED_HISTORY_IDS.size(), RECENT_NORM_TITLES.size());
+		}
+	}
+
+	private static boolean isInPlayedHistory(@Nullable String id, @Nullable String title, @Nullable String artist) {
+		synchronized (RECENT_LOCK) {
+			if (id != null && !id.isBlank() && PLAYED_HISTORY_IDS.contains(id)) {
+				return true;
+			}
+		}
+		return isTooSimilarToRecent(title, artist);
+	}
+
+	private static void recordRecentTitle(String title) {
+		recordRecentTrack(null, title);
+	}
+
+	private static boolean isTooSimilarToRecent(String title, String artist) {
+		String rawL = ((title == null ? "" : title) + " " + (artist == null ? "" : artist)).toLowerCase(java.util.Locale.ROOT);
+		// Blacklist common lyric/reupload/remix channels & tags on auto-next
+		if (rawL.matches(".*\\b(lyrics?|lirik|indolirik|karaoke|remix|slowed|reverb|8d|nightcore|speed\\s*up|sped\\s*up)\\b.*")) {
+			return true;
+		}
+		String core = normalizeTitleCore(title);
+		if (core.isEmpty()) return false;
+		String[] curTokens = normalizeWords(title);
+		synchronized (RECENT_LOCK) {
+			for (String prev : RECENT_NORM_TITLES) {
+				if (prev.equals(core)) return true;
+				int minLen = Math.min(prev.length(), core.length());
+				if (minLen >= 6 && (prev.contains(core) || core.contains(prev))) return true;
+			}
+			for (String[] prevTokens : RECENT_WORD_SETS) {
+				// Same 2-word prefix (e.g. "merry christmas ...")
+				if (curTokens.length >= 2 && prevTokens.length >= 2
+						&& curTokens[0].equals(prevTokens[0]) && curTokens[1].equals(prevTokens[1])) {
+					return true;
+				}
+				// Token overlap (Jaccard >= 0.50)
+				if (curTokens.length > 0 && prevTokens.length > 0) {
+					java.util.Set<String> s1 = new java.util.HashSet<>(java.util.Arrays.asList(curTokens));
+					java.util.Set<String> s2 = new java.util.HashSet<>(java.util.Arrays.asList(prevTokens));
+					int inter = 0;
+					for (String w : s1) if (s2.contains(w)) inter++;
+					int union = s1.size() + s2.size() - inter;
+					if (union > 0 && ((float) inter / (float) union) >= 0.50f) {
+						return true;
+					}
+				}
+			}
+		}
+		return false;
+	}
+
+	private static final java.util.Deque<String[]> RECENT_WORD_SETS_UNUSED = null;
+
+	private static String[] normalizeWords(String title) {
+		if (title == null) return new String[0];
+		String clean = title.toLowerCase(java.util.Locale.ROOT)
+				.replaceAll("\\([^)]*\\)|\\[[^]]*]", " ")
+				.replaceAll("[^a-z0-9\\s]", " ")
+				.trim();
+		if (clean.isEmpty()) return new String[0];
+		return clean.split("\\s+");
 	}
 
 	public void playIndex(int index) {
 		if (index < 0 || index >= results.size()) return;
 		this.currentIndex = index;
 		SearchResult item = results.get(index);
+		this.currentPlayingItem = item;
+		recordRecentTrack(item.id(), item.title());
 		com.daffacandi.claritystream.client.music.core.MusicConfig.get().addPlayHistory(
 				new com.daffacandi.claritystream.client.music.core.MusicConfig.SavedTrack(
 						item.id(), item.providerId(), item.badgeCode(), item.badgeColor(),
@@ -276,7 +388,8 @@ public final class OnlineMusicProvider implements MusicProvider {
 
 		// Save to disk cache in background so the next play is instant
 		fetcher.cacheAudioAsync(item.id(), streamUrl, headers);
-		playWithNativeFfmpeg(item, idx, seq, streamUrl, headers, false);
+		// Pass allowFallback=true so a failed stream retries ANOTHER source for THIS SAME SONG before ever giving up
+		playWithNativeFfmpeg(item, idx, seq, streamUrl, headers, true);
 	}
 
 	private void preCacheNextTrack(int nextIdx, long seq) {
@@ -323,9 +436,9 @@ public final class OnlineMusicProvider implements MusicProvider {
 				buffering = false;
 				playing.set(true);
 				if (durationMs > 0L) currentDurationMs = durationMs;
+				consecutiveErrors.set(0);
 				lastError = null;
 				publishState(item, idx, audio.currentTimeMs(), null);
-				preCacheNextTrack(idx + 1, seq);
 			}
 
 			@Override
@@ -352,7 +465,8 @@ public final class OnlineMusicProvider implements MusicProvider {
 				} else {
 					buffering = false;
 					playing.set(false);
-					setError(trimErr(item.badgeCode() + ": " + reason));
+					// Never silently skip away from the song the user explicitly picked!
+					setError("Lagu ini tidak bisa diputar (sumber bermasalah)");
 					publishState(item, idx, 0L, lastError);
 				}
 			}
@@ -368,6 +482,21 @@ public final class OnlineMusicProvider implements MusicProvider {
 
 	private void tryFallbackOrFail(SearchResult item, int idx, long seq, String reason) {
 		if (seq != playSeq.get()) return;
+		// 1. Always retry the SAME SONG via its primary resolver (e.g. YouTube yt-dlp) if fast match failed
+		MusicSourceProvider.TrackCandidate selfCand = candidateMap.get(item.id());
+		if (selfCand != null && "yt".equals(item.providerId())) {
+			try {
+				MusicSourceProvider.ResolvedStream ytStream = fetcher.resolveStream(selfCand);
+				if (ytStream != null && ytStream.url() != null && !ytStream.url().isBlank()) {
+					fetcher.cacheAudioAsync(item.id(), ytStream.url(), ytStream.httpHeaders());
+					playWithNativeFfmpeg(item, idx, seq, ytStream.url(), ytStream.httpHeaders(), false);
+					return;
+				}
+			} catch (Exception e) {
+				LOGGER.warn("[OnlineNativeAudio] Primary YT fallback gagal untuk {}: {}", item.title(), e.getMessage());
+			}
+		}
+		// 2. Try an alternative provider candidate for the SAME song (matching title/artist)
 		SearchResult alt = findAlternativeCandidate(item);
 		if (alt != null) {
 			MusicSourceProvider.TrackCandidate altCand = candidateMap.get(alt.id());
@@ -375,7 +504,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 				try {
 					MusicSourceProvider.ResolvedStream altStream = fetcher.resolveStream(altCand);
 					if (altStream != null && altStream.url() != null && !altStream.url().isBlank()) {
-						setError("Dialihkan ke " + alt.badgeCode() + ": " + trimErr(reason));
+						setError("Dialihkan ke " + alt.badgeCode());
 						playWithNativeFfmpeg(item, idx, seq, altStream.url(), altStream.httpHeaders(), false);
 						return;
 					}
@@ -383,17 +512,25 @@ public final class OnlineMusicProvider implements MusicProvider {
 				}
 			}
 		}
+		// 3. Do NOT jump to a different song — keep the user's selected song and show a clear error
 		buffering = false;
 		playing.set(false);
-		setError(trimErr(item.badgeCode() + ": " + reason));
+		setError("Lagu ini tidak bisa diputar (sumber bermasalah)");
 		publishState(item, idx, 0L, lastError);
 	}
 
+	private static final java.util.Map<String, Long> PROVIDER_COOLDOWN_UNTIL = new java.util.concurrent.ConcurrentHashMap<>();
+
 	@Nullable
 	private SearchResult findAlternativeCandidate(SearchResult failed) {
+		PROVIDER_COOLDOWN_UNTIL.put(failed.providerId(), System.currentTimeMillis() + 60_000L);
+		long now = System.currentTimeMillis();
 		String norm = failed.title().toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", "").trim();
 		String firstWord = norm.split("\\s+")[0];
 		for (SearchResult r : results) {
+			if ("bl".equals(r.providerId())) continue;
+			long coolUntil = PROVIDER_COOLDOWN_UNTIL.getOrDefault(r.providerId(), 0L);
+			if (coolUntil > now) continue;
 			if (!r.providerId().equals(failed.providerId()) && !r.id().equals(failed.id())) {
 				String rt = r.title().toLowerCase(Locale.ROOT);
 				if (!firstWord.isEmpty() && rt.contains(firstWord)) {
@@ -405,13 +542,13 @@ public final class OnlineMusicProvider implements MusicProvider {
 	}
 
 	private void tickState() {
-		if (currentIndex < 0 || currentIndex >= results.size()) return;
+		SearchResult item = this.currentPlayingItem;
+		if (item == null) return;
 		if (lastError != null && errorExpiresAtMs > 0L && System.currentTimeMillis() > errorExpiresAtMs) {
 			lastError = null;
 			errorExpiresAtMs = 0L;
 		}
 		if (!playing.get() && !buffering) return;
-		SearchResult item = results.get(currentIndex);
 		long pos = audio.currentTimeMs();
 		long dur = audio.durationMs();
 		if (dur > 0L) currentDurationMs = dur;
@@ -451,6 +588,8 @@ public final class OnlineMusicProvider implements MusicProvider {
 		playSeq.incrementAndGet();
 		playing.set(false);
 		buffering = false;
+		lastError = null;
+		errorExpiresAtMs = 0L;
 		audio.stop();
 	}
 
@@ -463,41 +602,220 @@ public final class OnlineMusicProvider implements MusicProvider {
 		boolean nextPlay = !playing.get();
 		playing.set(nextPlay);
 		audio.setPaused(!nextPlay);
-		if (currentIndex >= 0 && currentIndex < results.size()) {
-			publishState(results.get(currentIndex), currentIndex, audio.currentTimeMs(), lastError);
+		if (currentPlayingItem != null) {
+			publishState(currentPlayingItem, currentIndex, audio.currentTimeMs(), lastError);
 		}
 	}
+
+	private static final String[] RADIO_MIX_QUERIES = {
+			"global top hits", "pop hits mix", "r&b chill vibes", "hip hop trending",
+			"indie pop playlist", "electronic dance hits", "viral hits 2025", "indonesian pop hits",
+			"throwback classics", "acoustic chill mix"
+	};
+	private int radioCursor = 0;
+
+	private static final java.util.Set<String> STOP_WORDS = java.util.Set.of(
+			"the", "and", "for", "you", "with", "from", "that", "this", "are", "was",
+			"dan", "yang", "dari", "untuk", "ini", "itu", "ada", "feat", "ft", "vs",
+			"official", "audio", "video", "music", "song", "songs", "version", "edit"
+	);
+
+	private static boolean sharesTitleToken(String candidateTitle, @Nullable String activeTitle) {
+		if (candidateTitle == null || activeTitle == null || activeTitle.isBlank()) return false;
+		java.util.Set<String> activeTokens = new java.util.HashSet<>();
+		for (String w : normalizeWords(activeTitle)) {
+			if (w.length() >= 3 && !STOP_WORDS.contains(w)) activeTokens.add(w);
+		}
+		if (activeTokens.isEmpty()) return false;
+		for (String w : normalizeWords(candidateTitle)) {
+			if (w.length() >= 3 && !STOP_WORDS.contains(w) && activeTokens.contains(w)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean isHardRejected(@Nullable String id, String title, @Nullable String artist, long durMs, @Nullable SearchResult active) {
+		if (title == null || title.isBlank()) return true;
+		// Strict 60s - 420s (1 - 7 minutes) duration rule
+		if (durMs > 0L && (durMs < 60_000L || durMs > 420_000L)) return true;
+		String raw = (title + " " + (artist == null ? "" : artist)).toLowerCase(Locale.ROOT);
+		if (raw.matches(".*\\b(dj|remix|koplo|jedag\\s*jedug|tiktok|lyrics?|lirik|indolirik|karaoke|cover|slowed|reverb|nightcore|speed\\s*up|sped\\s*up|8d|bass\\s*boosted|live|mashup|full\\s*album|vlog|reaction|podcast|mukbang|cobain|no\\s*cut|poem|puisi|review|tutorial|belajar|hewan|episode|playlist|compilation|1\\s*hour|2\\s*hour|gameplay|shorts?)\\b.*")) {
+			return true;
+		}
+		if (active != null && sharesTitleToken(title, active.title())) {
+			return true;
+		}
+		// Compare against FULL 30-track session playedHistory (ID + normalized title + core tokens)
+		return isInPlayedHistory(id, title, artist);
+	}
+
+	private static boolean isValidMusicRadioCandidate(MusicSourceProvider.TrackCandidate c) {
+		return isValidMusicRadioCandidate(c, null);
+	}
+
+	private static boolean isValidMusicRadioCandidate(MusicSourceProvider.TrackCandidate c, @Nullable SearchResult active) {
+		if (c == null || "bl".equals(c.providerId())) return false;
+		String uid = c.badgeCode() + "_" + c.id();
+		return !isHardRejected(uid, c.title(), c.artist(), c.durationMs(), active);
+	}
+
+	private static final String[] CHART_GLOBAL_QUERIES = {
+			"billboard hot 100 official audio", "global top hits official audio", "top english pop songs official audio"
+	};
+	private static final String[] CHART_ID_QUERIES = {
+			"lagu indonesia populer hits official audio", "top hits indonesia official audio", "lagu viral indonesia official audio"
+	};
+	private static final String[] TRENDING_GENRE_QUERIES = {
+			"r&b hits official audio", "hip hop trending official audio", "indie pop hits official audio",
+			"electronic dance hits official audio", "throwback classics official audio", "acoustic chill hits official audio"
+	};
+	private record HitsEntry(String source, MusicSourceProvider.TrackCandidate track) {}
+	private final java.util.Deque<HitsEntry> hitsPool = new java.util.ArrayDeque<>();
+	private final Object hitsPoolLock = new Object();
+	private final java.util.Random hitsRng = new java.util.Random(System.nanoTime());
+
+	private void fisherYatesShuffle(List<HitsEntry> list) {
+		for (int i = list.size() - 1; i > 0; i--) {
+			int j = hitsRng.nextInt(i + 1);
+			HitsEntry tmp = list.get(i);
+			list.set(i, list.get(j));
+			list.set(j, tmp);
+		}
+	}
+
+	private HitsEntry pollNextHit(@Nullable SearchResult current) {
+		synchronized (hitsPoolLock) {
+			while (!hitsPool.isEmpty()) {
+				HitsEntry e = hitsPool.removeFirst();
+				if (isValidMusicRadioCandidate(e.track(), current)) {
+					return e;
+				}
+			}
+		}
+		return null;
+	}
+
+	private int refillHitsPool(@Nullable SearchResult current) {
+		int bucket = (radioCursor++) % 3;
+		String source;
+		String query;
+		if (bucket == 0) {
+			source = "CHART_GLOBAL";
+			query = CHART_GLOBAL_QUERIES[hitsRng.nextInt(CHART_GLOBAL_QUERIES.length)];
+		} else if (bucket == 1) {
+			source = "CHART_ID";
+			query = CHART_ID_QUERIES[hitsRng.nextInt(CHART_ID_QUERIES.length)];
+		} else {
+			source = "TRENDING";
+			query = TRENDING_GENRE_QUERIES[hitsRng.nextInt(TRENDING_GENRE_QUERIES.length)];
+		}
+		List<MusicSourceProvider.TrackCandidate> fetched = new ArrayList<>();
+		try {
+			List<MusicSourceProvider.TrackCandidate> yt = fetcher.searchSingle("yt", query);
+			if (yt != null) fetched.addAll(yt);
+		} catch (Exception ignored) {}
+		try {
+			List<MusicSourceProvider.TrackCandidate> sc = fetcher.searchSingle("sc", query);
+			if (sc != null) fetched.addAll(sc);
+		} catch (Exception ignored) {}
+		try {
+			List<MusicSourceProvider.TrackCandidate> js = fetcher.searchSingle("js", query);
+			if (js != null) fetched.addAll(js);
+		} catch (Exception ignored) {}
+
+		List<HitsEntry> fresh = new ArrayList<>();
+		for (MusicSourceProvider.TrackCandidate c : fetched) {
+			if (isValidMusicRadioCandidate(c, current)) {
+				fresh.add(new HitsEntry(source, c));
+			}
+		}
+		fisherYatesShuffle(fresh);
+		synchronized (hitsPoolLock) {
+			hitsPool.addAll(fresh);
+			return hitsPool.size();
+		}
+	}
+
+	private void fetchAndPlayDiverseRadio(@Nullable SearchResult current) {
+		long seq = playSeq.incrementAndGet();
+		// 100% decoupled from History, Search, and Recently Played!
+		HitsEntry instant = pollNextHit(current);
+		if (instant != null) {
+			playHitEntry(instant);
+			int remain;
+			synchronized (hitsPoolLock) { remain = hitsPool.size(); }
+			if (remain < 4) {
+				resolveExec.execute(() -> refillHitsPool(current));
+			}
+			return;
+		}
+		buffering = true;
+		resolveExec.execute(() -> {
+			if (seq != playSeq.get()) return;
+			try {
+				int poolSize = refillHitsPool(current);
+				if (poolSize == 0 && seq == playSeq.get()) {
+					// Try one more different chart bucket before reporting empty
+					poolSize = refillHitsPool(current);
+				}
+				if (seq != playSeq.get()) return;
+				HitsEntry pick = pollNextHit(current);
+				if (pick == null) {
+					buffering = false;
+					LOGGER.info("[Queue:Hits] source=EMPTY poolSize=0 historySize={} next=NONE", playedHistorySize());
+					setError("Chart hits sementara kosong, coba lagi");
+					return;
+				}
+				playHitEntry(pick);
+			} catch (Exception e) {
+				LOGGER.warn("[Queue:Hits] Random Hits Engine gagal: {}", e.getMessage());
+				buffering = false;
+			}
+		});
+	}
+
+	private void playHitEntry(HitsEntry entry) {
+		MusicSourceProvider.TrackCandidate pick = entry.track();
+		String uid = pick.badgeCode() + "_" + pick.id();
+		candidateMap.put(uid, pick);
+		if (pick.artworkUrl() != null && !pick.artworkUrl().isBlank()) {
+			artworkUrls.put(uid, pick.artworkUrl());
+			thumbnails.getOrRequest(uid, pick.artworkUrl());
+		}
+		SearchResult sr = new SearchResult(uid, pick.providerId(), pick.badgeCode(), pick.badgeColor(),
+				pick.title(), pick.artist(), pick.pageOrStreamUrl(), pick.durationMs());
+		int poolSize;
+		synchronized (hitsPoolLock) { poolSize = hitsPool.size(); }
+		LOGGER.info("[Queue:Hits] source={} poolSize={} historySize={} next=\"{} - {}\"",
+				entry.source(), poolSize, playedHistorySize(), sr.title(), sr.artist());
+		playDirectResult(sr);
+	}
+
+	private final com.daffacandi.claritystream.client.music.core.ShuffleDeck shuffleDeck = new com.daffacandi.claritystream.client.music.core.ShuffleDeck();
 
 	@Override
 	public void next() {
 		var cfg = com.daffacandi.claritystream.client.music.core.MusicConfig.get();
-		if (cfg.repeatMode == com.daffacandi.claritystream.client.music.core.MusicConfig.RepeatMode.ONE
-				&& currentIndex >= 0 && currentIndex < results.size()) {
-			playIndex(currentIndex);
+		SearchResult cur = this.currentPlayingItem;
+		if (cur != null) {
+			long posMs = com.daffacandi.claritystream.client.music.core.MusicManager.get().currentState().positionMs();
+			if (posMs > 0L && posMs < 20_000L) {
+				cfg.recordTrackSkip(cur.id());
+			}
+		}
+		if (cfg.repeatMode == com.daffacandi.claritystream.client.music.core.MusicConfig.RepeatMode.ONE && cur != null) {
+			playDirectResult(cur);
 			return;
 		}
 		if (!queue.isEmpty()) {
 			SearchResult nextQueued = queue.remove(0);
+			LOGGER.info("[Queue] source=USER_QUEUE rejected=0 next=\"{} - {}\"", nextQueued.title(), nextQueued.artist());
 			playDirectResult(nextQueued);
 			return;
 		}
-		if (!results.isEmpty()) {
-			if (cfg.shuffleEnabled && results.size() > 1) {
-				int pick = java.util.concurrent.ThreadLocalRandom.current().nextInt(results.size());
-				if (pick == currentIndex) pick = (pick + 1) % results.size();
-				playIndex(pick);
-				return;
-			}
-			int next = currentIndex + 1;
-			if (next >= results.size()) {
-				if (cfg.repeatMode == com.daffacandi.claritystream.client.music.core.MusicConfig.RepeatMode.ALL) {
-					next = 0;
-				} else {
-					return;
-				}
-			}
-			playIndex(next);
-		}
+		// ABSOLUTE RULE: NEVER cycle through searchResults — always advance via LIBRARY or ARTIST_RADIO!
+		fetchAndPlayDiverseRadio(cur);
 	}
 
 	@Override

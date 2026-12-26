@@ -81,17 +81,24 @@ public final class ClarityThemeConfig {
 	}
 
 	public static final List<SolidPreset> SOLID_PRESETS = List.of(
-			new SolidPreset("liquid_glass_default", "Frost", "#141923", "#1E293B", "#4DFFFFFF", "#38BDF8", "#818CF8", "#F8FAFC"),
-			new SolidPreset("velvet_amethyst_glass", "Amethyst", "#3B176F", "#4C1D95", "#5CE9D5FF", "#C084FC", "#F472B6", "#FFFFFF"),
-			new SolidPreset("ios_obsidian_notch", "Obsidian", "#09090E", "#161820", "#38FFFFFF", "#22C55E", "#4ADE80", "#FFFFFF"),
-			new SolidPreset("sunset_liquid_coral", "Coral", "#5E2312", "#7C2D12", "#50FDBA74", "#FB923C", "#F43F5E", "#FFF7ED"),
-			new SolidPreset("emerald_aurora_glass", "Emerald", "#063D2F", "#064E3B", "#4D6EE7B7", "#34D399", "#2DD4BF", "#ECFDF5"),
-			new SolidPreset("sakura_rose_quartz", "Sakura", "#5D1331", "#831843", "#55FBCFE8", "#F472B6", "#FB7185", "#FDF2F8"),
-			new SolidPreset("midnight_sapphire", "Sapphire", "#13265A", "#1E3A8A", "#5093C5FD", "#60A5FA", "#38BDF8", "#EFF6FF"),
-			new SolidPreset("golden_amber_lounge", "Amber", "#4D220A", "#78350F", "#50FCD34D", "#FBBF24", "#F59E0B", "#FFFBEB"),
-			new SolidPreset("arctic_crystal_frost", "Arctic", "#1E293B", "#334155", "#5EE2E8F0", "#E2E8F0", "#38BDF8", "#FFFFFF"),
-			new SolidPreset("minimal_slate", "Slate", "#111318", "#1F242E", "#4094A3B8", "#94A3B8", "#CBD5E1", "#F8FAFC")
+			new SolidPreset("frosted_blur", "Frosted Blur", "#141923", "#1E293B", "#4DFFFFFF", "#38BDF8", "#818CF8", "#F8FAFC"),
+			new SolidPreset("catppuccin_mocha", "Catppuccin Mocha", "#1E1E2E", "#313244", "#4DCBA6F7", "#CBA6F7", "#F5C2E7", "#CDD6F4"),
+			new SolidPreset("nord_frost", "Nord Frost", "#2E3440", "#3B4252", "#4D88C0D0", "#88C0D0", "#81A1C1", "#ECEFF4"),
+			new SolidPreset("tokyo_night", "Tokyo Night", "#1A1B26", "#24283B", "#4D7AA2F7", "#7AA2F7", "#7DCFFF", "#C0CAF5"),
+			new SolidPreset("rgb_ambient", "RGB Ambient", "#0E1117", "#161B24", "#5538BDF8", "#38BDF8", "#A78BFA", "#F8FAFC")
 	);
+
+	public boolean isRgbAmbient() {
+		return "rgb_ambient".equals(activePresetId);
+	}
+
+	public static int sampleRgbAccent(float offset, float alpha) {
+		float hue = (float) (((System.currentTimeMillis() * 0.00018) + offset) % 1.0);
+		if (hue < 0f) hue += 1f;
+		int rgb = java.awt.Color.HSBtoRGB(hue, 0.72f, 0.96f) & 0x00FFFFFF;
+		int a = Math.max(0, Math.min(255, Math.round(alpha * 255.0f)));
+		return (a << 24) | rgb;
+	}
 
 	public static final String[] TARGET_KEYS = {
 			"Window Glass", "Card Surface", "Card Border",
@@ -100,7 +107,7 @@ public final class ClarityThemeConfig {
 
 	public boolean dynamicEngineEnabled = true;
 	public int activeTargetIdx = 0;
-	public String activePresetId = "liquid_glass_default";
+	public String activePresetId = "frosted_blur";
 	public TargetConfig windowGlass = new TargetConfig(ColorMode.SOLID, "#141923", "#0B0E14", 0.84f);
 	public TargetConfig cardSurface = new TargetConfig(ColorMode.SOLID, "#1E293B", "#334155", 0.58f);
 	public TargetConfig cardBorder = new TargetConfig(ColorMode.SOLID, "#4DFFFFFF", "#38FFFFFF", 0.34f);
@@ -227,7 +234,13 @@ public final class ClarityThemeConfig {
 		try {
 			ensureDefaults();
 			Files.createDirectories(PATH.getParent());
-			Files.writeString(PATH, GSON.toJson(this));
+			Path tmp = PATH.resolveSibling(PATH.getFileName() + ".tmp");
+			Files.writeString(tmp, GSON.toJson(this));
+			try {
+				Files.move(tmp, PATH, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+			} catch (Exception atomicEx) {
+				Files.move(tmp, PATH, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			}
 		} catch (Exception ignored) {
 		}
 	}

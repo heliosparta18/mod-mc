@@ -16,6 +16,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -35,7 +37,29 @@ public final class ThumbnailCache implements AutoCloseable {
 		return t;
 	});
 
-	private final Map<String, Identifier> ready = new ConcurrentHashMap<>();
+	private static final int MAX_LRU = 48;
+	private final Map<String, Identifier> ready = Collections.synchronizedMap(new LinkedHashMap<>(MAX_LRU, 0.75f, true) {
+		@Override
+		protected boolean removeEldestEntry(Map.Entry<String, Identifier> eldest) {
+			if (size() > MAX_LRU) {
+				Identifier evictedId = eldest.getValue();
+				DynamicTexture old = textures.remove(eldest.getKey());
+				inFlight.remove(eldest.getKey());
+				if (old != null || evictedId != null) {
+					Minecraft.getInstance().execute(() -> {
+						if (evictedId != null) {
+							Minecraft.getInstance().getTextureManager().release(evictedId);
+						}
+						if (old != null) {
+							old.close();
+						}
+					});
+				}
+				return true;
+			}
+			return false;
+		}
+	});
 	private final Map<String, DynamicTexture> textures = new ConcurrentHashMap<>();
 	private final Map<String, Boolean> inFlight = new ConcurrentHashMap<>();
 
