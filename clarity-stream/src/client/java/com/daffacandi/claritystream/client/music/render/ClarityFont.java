@@ -22,6 +22,8 @@ public final class ClarityFont {
 	public static final Identifier ICON_SKIP_FORWARD = ClarityStreamMod.id("textures/gui/icons/skip_forward.png");
 	public static final Identifier ICON_PLUS = ClarityStreamMod.id("textures/gui/icons/plus.png");
 	public static final Identifier ICON_HEART = ClarityStreamMod.id("textures/gui/icons/heart.png");
+	public static final Identifier ICON_CLOSE = ClarityStreamMod.id("textures/gui/icons/close.png");
+	public static final Identifier ICON_SEARCH = ClarityStreamMod.id("textures/gui/icons/search.png");
 	public static final Identifier[] NAV_ICONS = {
 			ClarityStreamMod.id("textures/gui/icons/nav_music.png"),
 			ClarityStreamMod.id("textures/gui/icons/nav_home.png"),

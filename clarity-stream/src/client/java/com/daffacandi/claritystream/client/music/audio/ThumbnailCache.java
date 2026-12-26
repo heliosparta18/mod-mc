@@ -78,25 +78,54 @@ public final class ThumbnailCache implements AutoCloseable {
 		return null;
 	}
 
+	private static final java.nio.file.Path DISK_DIR =
+			net.fabricmc.loader.api.FabricLoader.getInstance().getConfigDir().resolve("clarity-music").resolve("thumbs");
+
 	private void fetchAndRegister(String id, String imageUrl) {
 		try {
-			HttpRequest req = HttpRequest.newBuilder(URI.create(imageUrl))
-					.timeout(Duration.ofSeconds(6))
-					.GET()
-					.build();
-			HttpResponse<byte[]> resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
-			if (resp.statusCode() != 200 || resp.body().length == 0) {
-				return;
-			}
-			BufferedImage buffered = ImageIO.read(new ByteArrayInputStream(resp.body()));
-			if (buffered == null) {
-				return;
-			}
-			ByteArrayOutputStream pngOut = new ByteArrayOutputStream();
-			ImageIO.write(buffered, "png", pngOut);
-			NativeImage nativeImg = NativeImage.read(new ByteArrayInputStream(pngOut.toByteArray()));
-
 			String safeId = id.toLowerCase().replaceAll("[^a-z0-9_\\-]", "_");
+			java.nio.file.Path cachedFile = DISK_DIR.resolve(safeId + ".png");
+			byte[] pngBytes = null;
+
+			// 1. Instant disk cache HIT (< 10ms, zero network)
+			if (java.nio.file.Files.isRegularFile(cachedFile)) {
+				try {
+					byte[] disk = java.nio.file.Files.readAllBytes(cachedFile);
+					if (disk.length > 64) {
+						pngBytes = disk;
+					}
+				} catch (Throwable ignored) {
+				}
+			}
+
+			// 2. Network fetch + persist PNG to disk cache
+			if (pngBytes == null) {
+				HttpRequest req = HttpRequest.newBuilder(URI.create(imageUrl))
+						.timeout(Duration.ofSeconds(6))
+						.GET()
+						.build();
+				HttpResponse<byte[]> resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+				if (resp.statusCode() != 200 || resp.body().length == 0) {
+					return;
+				}
+				BufferedImage buffered = ImageIO.read(new ByteArrayInputStream(resp.body()));
+				if (buffered == null) {
+					return;
+				}
+				ByteArrayOutputStream pngOut = new ByteArrayOutputStream();
+				ImageIO.write(buffered, "png", pngOut);
+				pngBytes = pngOut.toByteArray();
+				try {
+					java.nio.file.Files.createDirectories(DISK_DIR);
+					java.nio.file.Path tmp = cachedFile.resolveSibling(safeId + ".png.tmp");
+					java.nio.file.Files.write(tmp, pngBytes);
+					java.nio.file.Files.move(tmp, cachedFile,
+							java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+				} catch (Throwable ignored) {
+				}
+			}
+
+			NativeImage nativeImg = NativeImage.read(new ByteArrayInputStream(pngBytes));
 			Identifier texId = ClarityStreamMod.id("music/thumb_" + safeId);
 			Minecraft.getInstance().execute(() -> {
 				try {

@@ -120,6 +120,10 @@ public final class HybridMusicProvider implements MusicProvider {
 		online.moveQueueItem(index, delta);
 	}
 
+	public boolean isOnlineCached(String id) {
+		return online.isCached(id);
+	}
+
 	public void playUrlDirect(String url) {
 		onlineActive = true;
 		local.pausePlayback();

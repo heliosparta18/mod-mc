@@ -35,6 +35,7 @@ public final class MusicHudOverlay {
 	private static final int MARQUEE_GAP_PX = 28;
 	private static final float SPIN_RAD_PER_SEC = 1.65f;
 
+	private static long lastPlayingMs = System.currentTimeMillis();
 	private static float animatedAlpha = 0.0f;
 	private static float marqueeOffsetPx = 0.0f;
 	private static float vinylAngleRad = 0.0f;
@@ -64,14 +65,18 @@ public final class MusicHudOverlay {
 		Minecraft mc = Minecraft.getInstance();
 		MusicConfig musicCfg = MusicConfig.get();
 
-		float targetAlpha = resolveContextAlpha(mc, musicCfg);
+		TrackState track = manager.currentState();
+		if (track.playing()) {
+			lastPlayingMs = System.currentTimeMillis();
+		}
+		boolean idleTooLong = !track.playing() && (System.currentTimeMillis() - lastPlayingMs > 30_000L);
+		float targetAlpha = idleTooLong ? 0.0f : resolveContextAlpha(mc, musicCfg);
+		float targetAlphaChk = targetAlpha;
 		GlassAnimator.tickFrame();
-		animatedAlpha = GlassAnimator.step(animatedAlpha, targetAlpha, 12.0f);
+		animatedAlpha = GlassAnimator.step(animatedAlpha, targetAlphaChk, 12.0f);
 		if (animatedAlpha <= 0.01f) {
 			return;
 		}
-
-		TrackState track = manager.currentState();
 		float[] rawWaves = manager.waveLevels();
 		for (int i = 0; i < smoothedWaves.length; i++) {
 			float target = track.playing() ? rawWaves[i] : 0.12f;
@@ -224,10 +229,10 @@ public final class MusicHudOverlay {
 		g.enableScissor(textX, y + 4, textX + textMaxW, y + VINYL_H - 4);
 		try {
 			String safeTitle = trimLyric(font, track.hasTrack() ? track.title() : "No Track Playing", textMaxW);
-			g.drawString(font, ClarityFont.text(safeTitle), textX, y + 7, titleColor, false);
+			g.drawString(font, ClarityFont.text(safeTitle), textX, y + 7, titleColor, true);
 
 			String artistLine = (track.playing() ? "▶ " : "⏸ ") + (track.hasTrack() ? track.artist() : "Clarity Stream");
-			g.drawString(font, ClarityFont.text(trimLyric(font, artistLine, textMaxW)), textX, y + 18, artistColor, false);
+			g.drawString(font, ClarityFont.text(trimLyric(font, artistLine, textMaxW)), textX, y + 18, artistColor, true);
 		} finally {
 			g.disableScissor();
 		}

@@ -20,6 +20,14 @@ public final class FloatingWaveformDock {
 
 	private boolean draggingSeek = false;
 	private int waveX, waveY, waveW;
+	private float preMuteVolume = 0.75f;
+	private String toastText = "";
+	private long toastUntilMs = 0L;
+
+	public void showToast(String msg) {
+		this.toastText = msg == null ? "" : msg;
+		this.toastUntilMs = System.currentTimeMillis() + 1500L;
+	}
 
 	public boolean isDragging() {
 		return draggingSeek;
@@ -111,6 +119,24 @@ public final class FloatingWaveformDock {
 		float prog = Math.max(0.0f, Math.min(1.0f, state.progress()));
 		int waveBaseRgb = PosterColorExtractor.getDominantRgb(state.albumArtTexture());
 		SamsungWaveRenderer.render(g, waveX, dockY + 21, waveW, 13, prog, waveBaseRgb, state.playing(), alpha, true);
+		// Micro-toast feedback above dock (1.5s)
+		if (!toastText.isEmpty() && System.currentTimeMillis() < toastUntilMs) {
+			int tw = ClarityFont.width(font, toastText) + 14;
+			int tx = dockX + (dockW - tw) / 2;
+			int ty = dockY - 18;
+			GlassRenderer.renderGlassPanelWithColor(g, tx, ty, tw, 14, 7.0f, ClarityTheme.withAlpha(0xDD0B0E14, alpha), 0.0f);
+			g.drawString(font, ClarityFont.text(toastText), tx + 7, ty + 3, ClarityTheme.withAlpha(0xFFF8FAFC, alpha), false);
+		}
+		// Hover timestamp preview pill above wave scrubber
+		if (state.durationMs() > 0L && waveW > 0 && inside(mx, my, waveX, dockY + 2, waveW, DOCK_H - 4)) {
+			float hRatio = Math.max(0.0f, Math.min(1.0f, (mx - waveX) / (float) waveW));
+			String hTime = formatTime((long) (state.durationMs() * hRatio));
+			int tipW = ClarityFont.width(font, hTime) + 10;
+			int tipX = Math.max(dockX, Math.min(dockX + dockW - tipW, mx - tipW / 2));
+			int tipY = dockY - 16;
+			GlassRenderer.renderGlassPanelWithColor(g, tipX, tipY, tipW, 13, 6.5f, ClarityTheme.withAlpha(0xDD0B0E14, alpha), 0.0f);
+			g.drawString(font, ClarityFont.text(hTime), tipX + 5, tipY + 3, ClarityTheme.withAlpha(0xFFF8FAFC, alpha), false);
+		}
 	}
 
 	public boolean mouseClicked(double mx, double my, int mainX, int mainY, int mainW, int mainH, int screenH,
@@ -137,10 +163,24 @@ public final class FloatingWaveformDock {
 		int shfW = 26;
 		int shfX = lyrX - shfW - 4;
 
+		if (inside(mx, my, volMinusX + 12, dockY + 6, volValW, 20)) {
+			MusicConfig cfg = MusicConfig.get();
+			if (cfg.volume > 0.01f) {
+				preMuteVolume = cfg.volume;
+				com.daffacandi.claritystream.client.music.core.MusicManager.get().setVolume(0.0f);
+				showToast("Audio: Mute");
+			} else {
+				com.daffacandi.claritystream.client.music.core.MusicManager.get().setVolume(Math.max(0.15f, preMuteVolume));
+				showToast("Audio: " + Math.round(Math.max(0.15f, preMuteVolume) * 100) + "%");
+			}
+			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+			return true;
+		}
 		if (inside(mx, my, shfX, dockY + 6, shfW, 20)) {
 			MusicConfig cfg = MusicConfig.get();
 			cfg.shuffleEnabled = !cfg.shuffleEnabled;
 			cfg.save();
+			showToast(cfg.shuffleEnabled ? "Shuffle: Random Hits ON" : "Shuffle: OFF");
 			BubbleSfxEngine.get().play(cfg.shuffleEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
 			return true;
 		}
@@ -183,6 +223,7 @@ public final class FloatingWaveformDock {
 			MusicConfig cfg = MusicConfig.get();
 			cfg.showLyrics = !cfg.showLyrics;
 			cfg.save();
+			showToast(cfg.showLyrics ? "Lirik: ON" : "Lirik: OFF");
 			BubbleSfxEngine.get().play(cfg.showLyrics ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
 			return true;
 		}

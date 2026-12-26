@@ -67,6 +67,10 @@ public final class OnlineMusicProvider implements MusicProvider {
 							   String title, String artist, String url, long durationMs) {
 	}
 
+	public boolean isCached(String id) {
+		return id != null && fetcher.getCachedAudioFile(id) != null;
+	}
+
 	public MusicSourceProvider.ProviderStatus providerStatus(String providerId) {
 		return fetcher.statusOf(providerId);
 	}
@@ -392,6 +396,31 @@ public final class OnlineMusicProvider implements MusicProvider {
 		playWithNativeFfmpeg(item, idx, seq, streamUrl, headers, true);
 	}
 
+	private void preCacheTopHit(long seq) {
+		resolveExec.execute(() -> {
+			if (seq != playSeq.get()) return;
+			HitsEntry peek;
+			synchronized (hitsPoolLock) {
+				if (hitsPool.isEmpty()) {
+					refillHitsPool(currentPlayingItem);
+				}
+				peek = hitsPool.peekFirst();
+			}
+			if (peek == null || seq != playSeq.get()) return;
+			String uid = peek.track().badgeCode() + "_" + peek.track().id();
+			if (fetcher.getCachedAudioFile(uid) != null) return;
+			try {
+				MusicSourceProvider.ResolvedStream rs = fetcher.resolveStream(peek.track());
+				if (rs != null && rs.url() != null && !rs.url().isBlank() && seq == playSeq.get()) {
+					fetcher.cacheAudioAsync(uid, rs.url(), rs.httpHeaders());
+					LOGGER.info("[Queue:Hits] Pre-cached next hit: {}", peek.track().title());
+				}
+			} catch (Exception e) {
+				LOGGER.debug("[Queue:Hits] Pre-cache skipped: {}", e.getMessage());
+			}
+		});
+	}
+
 	private void preCacheNextTrack(int nextIdx, long seq) {
 		if (results.isEmpty() || nextIdx < 0) return;
 		int wrapped = nextIdx % results.size();
@@ -439,6 +468,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 				consecutiveErrors.set(0);
 				lastError = null;
 				publishState(item, idx, audio.currentTimeMs(), null);
+				preCacheTopHit(seq);
 			}
 
 			@Override
@@ -637,6 +667,8 @@ public final class OnlineMusicProvider implements MusicProvider {
 
 	private static boolean isHardRejected(@Nullable String id, String title, @Nullable String artist, long durMs, @Nullable SearchResult active) {
 		if (title == null || title.isBlank()) return true;
+		var blocked = com.daffacandi.claritystream.client.music.core.MusicConfig.get().blockedTrackIds;
+		if (id != null && blocked != null && blocked.contains(id)) return true;
 		// Strict 60s - 420s (1 - 7 minutes) duration rule
 		if (durMs > 0L && (durMs < 60_000L || durMs > 420_000L)) return true;
 		String raw = (title + " " + (artist == null ? "" : artist)).toLowerCase(Locale.ROOT);

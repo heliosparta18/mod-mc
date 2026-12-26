@@ -33,6 +33,8 @@ public final class DynamicIslandOverlay {
 	// Damped spring state for slide + overshoot bounce (0 = compact, 1 = expanded)
 	private static float springPos = 0.0f;
 	private static float springVel = 0.0f;
+	private static float compactWidthAnim = 118.0f;
+	private static float curTitleR = 255.0f, curTitleG = 255.0f, curTitleB = 255.0f;
 	private static long lastNs = System.nanoTime();
 
 	private DynamicIslandOverlay() {}
@@ -52,6 +54,51 @@ public final class DynamicIslandOverlay {
 
 	public static boolean isExpanded() {
 		return manuallyExpanded || System.currentTimeMillis() < autoExpandUntilMs;
+	}
+
+	/**
+	 * Handles mouse clicks on Dynamic Island when any Screen with cursor is open.
+	 */
+	public static boolean handleClick(double mx, double my, int screenW) {
+		MusicManager manager = MusicManager.get();
+		if (manager.hudState() == HudState.DISABLED) return false;
+		var provider = manager.provider();
+		if (provider == null) return false;
+
+		boolean expanded = isExpanded();
+		int w = Math.min(screenW - 24, expanded ? 344 : Math.round(compactWidthAnim));
+		int h = expanded ? 82 : 20;
+		int x = (screenW - w) / 2;
+		int y = 0;
+		if (mx < x || mx > x + w || my < y || my > y + h) return false;
+
+		if (!expanded) {
+			toggleExpanded();
+			return true;
+		}
+		int pad = 10;
+		int artSize = h - pad * 2;
+		int midX = x + pad + artSize + 10;
+		int rightColW = 108;
+		int leftColW = Math.max(80, (x + w - pad) - midX - rightColW - 10);
+		int icx = midX + leftColW / 2;
+		int iy = (y + pad) + artSize - 13;
+		if (my >= iy - 4 && my <= iy + 15) {
+			if (mx >= icx - 28 && mx <= icx - 10) {
+				provider.previous();
+				return true;
+			}
+			if (mx >= icx - 9 && mx <= icx + 9) {
+				provider.togglePlayPause();
+				return true;
+			}
+			if (mx >= icx + 10 && mx <= icx + 28) {
+				provider.next();
+				return true;
+			}
+		}
+		toggleExpanded();
+		return true;
 	}
 
 	public static void render(GuiGraphics g, DeltaTracker deltaTracker) {
@@ -86,22 +133,46 @@ public final class DynamicIslandOverlay {
 		Font font = mc.font;
 		MusicGlassRenderer renderer = manager.renderer();
 
-		int compactW = Math.min(screenW - 24, 198);
-		int compactH = 22;
+		// Dynamic compact width: min 118px, grows naturally with title up to 240px, smoothly sliding!
+		int minCompactW = Math.min(screenW - 24, 118);
+		int maxCompactW = Math.min(screenW - 24, 240);
+		String compactTitle = track.hasTrack() ? track.title() : "";
+		int barAreaW = 5 * 2 + 4 * 2; // 18px waveform bars
+		int rawNeededW = compactTitle.isEmpty()
+				? minCompactW
+				: (10 + 12 + 7 + ClarityFont.width(font, compactTitle) + 8 + barAreaW + 10);
+		float targetCompactW = Math.max(minCompactW, Math.min(maxCompactW, rawNeededW));
+		compactWidthAnim += (targetCompactW - compactWidthAnim) * Math.min(1.0f, dt * 8.5f);
+
+		int compactW = Math.round(compactWidthAnim);
+		int compactH = 20;
 		int expandedW = Math.min(screenW - 24, 344);
 		int expandedH = 82;
+
+		// Smoothly lerp title/waveform color toward active cover's dominant color
+		int domRgb = PosterColorExtractor.getDominantRgb(track.albumArtTexture());
+		float tr = (domRgb >>> 16) & 0xFF;
+		float tg = (domRgb >>> 8) & 0xFF;
+		float tb = domRgb & 0xFF;
+		curTitleR += (tr - curTitleR) * Math.min(1.0f, dt * 6.0f);
+		curTitleG += (tg - curTitleG) * Math.min(1.0f, dt * 6.0f);
+		curTitleB += (tb - curTitleB) * Math.min(1.0f, dt * 6.0f);
 
 		int curW = Math.round(compactW + (expandedW - compactW) * e);
 		int curH = Math.round(compactH + (expandedH - compactH) * e);
 		int x = (screenW - curW) / 2;
-		int y = Math.round(5 + (e > 0 ? e * 4.0f : 0.0f));
-		int r = Math.min(curH / 2, Math.round(11 + 7 * vis));
+		// Flush against very top edge (y = 0) like a real MacBook Notch Dynamic Island
+		int y = 0;
+		int r = Math.min(curH / 2, Math.round(9 + 7 * vis));
 
-		// Solid black (#000000) permanently — never follows theme
-		GlassRenderer.renderGlassPanelWithColor(g, x - 1, y - 1, curW + 2, curH + 2, r + 1, 0x22FFFFFF, 0.0f);
-		GlassRenderer.renderGlassPanelWithColor(g, x, y, curW, curH, r, ISLAND_BLACK, 0.0f);
+		// Solid black (#000000) permanently — flat top corners + rounded bottom corners
+		GlassRenderer.renderGlassPanelWithColor(g, x, y - r, curW, curH + r, r, ISLAND_BLACK, 0.0f);
+		g.fill(x, 0, x + curW, Math.max(4, curH - r), ISLAND_BLACK);
+		// Subtle top edge flare ears (minimal concave silhouette hint)
+		g.fill(x - 1, 0, x, 3, 0x66000000);
+		g.fill(x + curW, 0, x + curW + 1, 3, 0x66000000);
 
-		g.enableScissor(x + 2, y + 2, x + curW - 2, y + curH - 2);
+		g.enableScissor(x + 2, 0, x + curW - 2, curH - 1);
 		try {
 			if (vis < 0.35f) {
 				renderCompact(g, font, renderer, track, x, y, curW, curH);
@@ -115,27 +186,45 @@ public final class DynamicIslandOverlay {
 
 	private static void renderCompact(GuiGraphics g, Font font, MusicGlassRenderer renderer,
 									  TrackState track, int x, int y, int w, int h) {
-		String clock = LocalTime.now().format(CLOCK_FMT);
-		int cy = y + (h - 8) / 2;
-		g.drawString(font, ClarityFont.text(clock), x + 10, cy, TEXT_WHITE, false);
-		int divX = x + 14 + ClarityFont.width(font, clock);
-		g.fill(divX, y + 5, divX + 1, y + h - 5, 0x33FFFFFF);
-
-		// Tiny cover placeholder / album art
-		int artX = divX + 6;
+		// Minimalist MacBook Notch: Left = tiny cover | Middle = poster-colored title | Right = 5 live bars
 		int artSize = 12;
-		renderer.renderAlbumArt(g, track.albumArtTexture(), artX, y + (h - artSize) / 2, artSize, 3.0f, 1.0f);
+		int artX = x + 10;
+		int artY = y + (h - artSize) / 2;
+		renderer.renderAlbumArt(g, track.albumArtTexture(), artX, artY, artSize, 3.0f, 1.0f);
 
-		// Minimalist compact right control: crisp PNG Play/Pause icon
-		int pSize = 10;
-		int playX = x + w - 8 - pSize;
-		int playY = y + (h - pSize) / 2;
-		ClarityFont.drawIcon(g, track.playing() ? ClarityFont.ICON_PAUSE : ClarityFont.ICON_PLAY, playX, playY, pSize, TEXT_WHITE);
+		int accentCol = 0xFF000000
+				| (Math.max(0, Math.min(255, Math.round(curTitleR))) << 16)
+				| (Math.max(0, Math.min(255, Math.round(curTitleG))) << 8)
+				| Math.max(0, Math.min(255, Math.round(curTitleB)));
 
-		int titleX = artX + artSize + 6;
-		int maxTitleW = Math.max(20, playX - titleX - 6);
-		String raw = track.hasTrack() ? track.title() : "Clarity Stream";
-		g.drawString(font, ClarityFont.text(trimEllipsis(font, raw, maxTitleW)), titleX, cy, TEXT_WHITE, false);
+		float[] waves = MusicManager.get().waveLevels();
+		int barCount = 5;
+		int barW = 2;
+		int gap = 2;
+		int totalBarsW = barCount * barW + (barCount - 1) * gap;
+		int startX = x + w - 10 - totalBarsW;
+		int midY = y + h / 2;
+
+		if (track.hasTrack()) {
+			int titleX = artX + artSize + 7;
+			int maxTitleW = Math.max(8, startX - titleX - 8);
+			String trimmed = trimEllipsis(font, track.title(), maxTitleW);
+			if (!trimmed.isEmpty()) {
+				g.drawString(font, ClarityFont.text(trimmed), titleX, y + (h - 8) / 2, accentCol, false);
+			}
+		}
+
+		long now = System.currentTimeMillis();
+		for (int i = 0; i < barCount; i++) {
+			float lv = track.playing()
+					? Math.max(0.22f, Math.min(1.0f, (waves != null && waves.length > i ? waves[i * 2 % waves.length] : 0.4f)
+					+ 0.25f * (float) Math.abs(Math.sin(now * 0.006 + i * 1.1))))
+					: 0.16f;
+			int bh = Math.max(2, Math.round(10.0f * lv));
+			int bx = startX + i * (barW + gap);
+			int by = midY - bh / 2;
+			GlassRenderer.renderGlassPanelWithColor(g, bx, by, barW, bh, 1.0f, accentCol, 0.0f);
+		}
 	}
 
 	private static void renderExpanded(GuiGraphics g, Font font, MusicGlassRenderer renderer,

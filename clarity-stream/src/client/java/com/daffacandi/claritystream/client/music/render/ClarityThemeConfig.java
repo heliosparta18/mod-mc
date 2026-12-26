@@ -176,6 +176,14 @@ public final class ClarityThemeConfig {
 		lyricsAndHud.primaryHex = found.accentHex();
 		lyricsAndHud.secondaryHex = found.accent2Hex();
 		lyricsAndHud.opacity = 1.0f;
+		// Unified sync bridge across GlassConfig & MusicConfig so one preset updates every layer
+		var gc = com.daffacandi.claritystream.client.config.GlassConfig.get();
+		gc.tintHex = found.windowBg().length() >= 7 ? found.windowBg() : "#141923";
+		gc.save();
+		var mc = com.daffacandi.claritystream.client.music.core.MusicConfig.get();
+		mc.customColorA = parseHex(found.accentHex(), 0xFF38BDF8);
+		mc.customColorB = parseHex(found.accent2Hex(), 0xFF818CF8);
+		mc.save();
 		save();
 	}
 

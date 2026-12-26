@@ -158,7 +158,77 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 
 	private final java.util.concurrent.atomic.AtomicInteger seekEpoch = new java.util.concurrent.atomic.AtomicInteger(0);
 	private long lastSeekAtMs = 0L;
-	// Lightweight real-time 3-band EQ state (Bass / Mid-Vocal / Treble) per channel (L/R)
+	// Dedicated RBJ 2nd-order Biquad Filter state (Low-Shelf 120Hz, Peak 1.6kHz, High-Shelf 6kHz) + ReplayGain follower
+	private static final class Biquad {
+		float b0 = 1f, b1 = 0f, b2 = 0f, a1 = 0f, a2 = 0f;
+		float z1L, z2L, z1R, z2R;
+
+		void reset() { z1L = z2L = z1R = z2R = 0f; }
+
+		void setLowShelf(float freq, float sr, float dbGain) {
+			float A = (float) Math.pow(10.0, dbGain / 40.0);
+			float w0 = (float) (2.0 * Math.PI * freq / sr);
+			float cos = (float) Math.cos(w0);
+			float sin = (float) Math.sin(w0);
+			float alpha = sin * 0.7071f;
+			float twoSqrtAAlpha = 2.0f * (float) Math.sqrt(A) * alpha;
+			float a0 = (A + 1) + (A - 1) * cos + twoSqrtAAlpha;
+			b0 = (A * ((A + 1) - (A - 1) * cos + twoSqrtAAlpha)) / a0;
+			b1 = (2 * A * ((A - 1) - (A + 1) * cos)) / a0;
+			b2 = (A * ((A + 1) - (A - 1) * cos - twoSqrtAAlpha)) / a0;
+			a1 = (-2 * ((A - 1) + (A + 1) * cos)) / a0;
+			a2 = ((A + 1) + (A - 1) * cos - twoSqrtAAlpha) / a0;
+		}
+
+		void setPeaking(float freq, float sr, float q, float dbGain) {
+			float A = (float) Math.pow(10.0, dbGain / 40.0);
+			float w0 = (float) (2.0 * Math.PI * freq / sr);
+			float cos = (float) Math.cos(w0);
+			float sin = (float) Math.sin(w0);
+			float alpha = sin / (2.0f * q);
+			float a0 = 1.0f + alpha / A;
+			b0 = (1.0f + alpha * A) / a0;
+			b1 = (-2.0f * cos) / a0;
+			b2 = (1.0f - alpha * A) / a0;
+			a1 = (-2.0f * cos) / a0;
+			a2 = (1.0f - alpha / A) / a0;
+		}
+
+		void setHighShelf(float freq, float sr, float dbGain) {
+			float A = (float) Math.pow(10.0, dbGain / 40.0);
+			float w0 = (float) (2.0 * Math.PI * freq / sr);
+			float cos = (float) Math.cos(w0);
+			float sin = (float) Math.sin(w0);
+			float alpha = sin * 0.7071f;
+			float twoSqrtAAlpha = 2.0f * (float) Math.sqrt(A) * alpha;
+			float a0 = (A + 1) - (A - 1) * cos + twoSqrtAAlpha;
+			b0 = (A * ((A + 1) + (A - 1) * cos + twoSqrtAAlpha)) / a0;
+			b1 = (-2 * A * ((A - 1) + (A + 1) * cos)) / a0;
+			b2 = (A * ((A + 1) + (A - 1) * cos - twoSqrtAAlpha)) / a0;
+			a1 = (2 * ((A - 1) - (A + 1) * cos)) / a0;
+			a2 = ((A + 1) - (A - 1) * cos - twoSqrtAAlpha) / a0;
+		}
+
+		float processL(float x) {
+			float y = b0 * x + z1L;
+			z1L = b1 * x - a1 * y + z2L;
+			z2L = b2 * x - a2 * y;
+			return y;
+		}
+
+		float processR(float x) {
+			float y = b0 * x + z1R;
+			z1R = b1 * x - a1 * y + z2R;
+			z2R = b2 * x - a2 * y;
+			return y;
+		}
+	}
+
+	private final Biquad bqLow = new Biquad();
+	private final Biquad bqMid = new Biquad();
+	private final Biquad bqHigh = new Biquad();
+	private boolean cachedVocalBoost = false;
+	private float replayGain = 1.0f;
 	private float eqLowL, eqLowR, eqHighL, eqHighR;
 
 	private void decodeAndPlay(long gen, String uri, @Nullable Map<String, String> headers, Callbacks cb) {
@@ -264,6 +334,28 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 			outPtr = new PointerPointer<>(1).put(0, outBuf);
 			byte[] javaBuf = new byte[maxOutSamples * 4];
 
+			// Producer-consumer PCM ring queue (~1.5s headroom) decoupling decode from SourceDataLine.write
+			final java.util.concurrent.ArrayBlockingQueue<byte[]> pcmQueue = new java.util.concurrent.ArrayBlockingQueue<>(24);
+			final AtomicBoolean consumerRun = new AtomicBoolean(true);
+			final SourceDataLine outLine = line;
+			final Thread outThread = new Thread(() -> {
+				while (consumerRun.get() && gen == generation.get()) {
+					try {
+						byte[] chunk = pcmQueue.poll(25, java.util.concurrent.TimeUnit.MILLISECONDS);
+						if (chunk != null) {
+							outLine.write(chunk, 0, chunk.length);
+						}
+					} catch (InterruptedException ie) {
+						break;
+					} catch (Throwable ignored) {
+						break;
+					}
+				}
+			}, "Clarity-Audio-Out");
+			outThread.setDaemon(true);
+			outThread.setPriority(Thread.MAX_PRIORITY);
+			outThread.start();
+
 			boolean firstFrame = false;
 			var tb = fmtCtx.streams(streamIdx).time_base();
 
@@ -274,9 +366,14 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 					lastSeekAtMs = System.currentTimeMillis();
 					long ts = avutil.av_rescale_q(seekTarget * 1000L, avutil.av_get_time_base_q(), tb);
 					int seekRet = avformat.av_seek_frame(fmtCtx, streamIdx, ts, avformat.AVSEEK_FLAG_BACKWARD);
+					if (seekRet < 0) {
+						seekRet = avformat.av_seek_frame(fmtCtx, streamIdx, ts, avformat.AVSEEK_FLAG_ANY);
+					}
 					avcodec.avcodec_flush_buffers(codecCtx);
 					swresample.swr_init(swr);
+					pcmQueue.clear();
 					line.flush();
+					bqLow.reset(); bqMid.reset(); bqHigh.reset();
 					if (seekRet >= 0) {
 						currentPosMs = seekTarget;
 					} else {
@@ -326,16 +423,26 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 							if (!firstFrame) {
 								firstFrame = true;
 								buffering = false;
+								replayGain = 1.0f;
+								bqLow.reset(); bqMid.reset(); bqHigh.reset();
 								cb.onPlaying(totalDurationMs);
 							}
 							applyDspAndDucking(javaBuf, bytes);
 							cb.onWave(javaBuf, bytes);
-							line.write(javaBuf, 0, bytes);
+							byte[] copy = java.util.Arrays.copyOf(javaBuf, bytes);
+							while (gen == generation.get() && !paused.get()
+									&& !pcmQueue.offer(copy, 25, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+								// wait briefly for consumer headroom
+							}
 						}
 					}
 				}
 				avcodec.av_packet_unref(pkt);
 			}
+
+			consumerRun.set(false);
+			outThread.interrupt();
+			try { outThread.join(120); } catch (InterruptedException ignored) {}
 
 			if (gen == generation.get()) {
 				line.drain();
@@ -385,48 +492,59 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 		float leftGain = (cfg.balance > 0.0f ? (1.0f - cfg.balance) : 1.0f) * preamp;
 		float rightGain = (cfg.balance < 0.0f ? (1.0f + cfg.balance) : 1.0f) * preamp;
 
-		// Real-time EQ preset + Vocal Boost linear gains (zero-GC cache, no restart required)
+		// RBJ 2nd-order Biquad EQ + Vocal Boost (recalculated only when preset or vocalBoost changes)
 		String preset = cfg.eqPreset == null ? "Flat" : cfg.eqPreset;
-		if (!preset.equals(cachedEqPreset)) {
+		boolean vocal = cfg.vocalBoost;
+		if (!preset.equals(cachedEqPreset) || vocal != cachedVocalBoost) {
 			cachedEqPreset = preset;
+			cachedVocalBoost = vocal;
 			float[] eq = eqGainsForPreset(preset);
-			cachedBassGain = eq[0];
-			cachedMidGain = eq[1];
-			cachedTrebleGain = eq[2];
+			float bassDb = (float) (20.0 * Math.log10(Math.max(0.25f, eq[0])));
+			float midDb = (float) (20.0 * Math.log10(Math.max(0.25f, eq[1])));
+			float trebleDb = (float) (20.0 * Math.log10(Math.max(0.25f, eq[2])));
+			if (vocal) {
+				midDb += 3.5f;
+				bassDb -= 1.8f;
+			}
+			bqLow.setLowShelf(120.0f, 44100.0f, bassDb);
+			bqMid.setPeaking(1600.0f, 44100.0f, 1.1f, midDb);
+			bqHigh.setHighShelf(6000.0f, 44100.0f, trebleDb);
+			cachedBassGain = Math.abs(bassDb) > 0.1f ? 2.0f : 1.0f;
+			cachedMidGain = Math.abs(midDb) > 0.1f ? 2.0f : 1.0f;
+			cachedTrebleGain = Math.abs(trebleDb) > 0.1f ? 2.0f : 1.0f;
 		}
-		float bassGain = cachedBassGain;
-		float midGain = cachedMidGain;
-		float trebleGain = cachedTrebleGain;
-		if (cfg.vocalBoost) {
-			midGain *= 1.48f;
-			bassGain *= 0.84f;
+		boolean eqActive = cachedBassGain > 1.5f || cachedMidGain > 1.5f || cachedTrebleGain > 1.5f;
+
+		// Gentle ReplayGain auto-leveling (RMS follower targeting ~0.22 RMS, clamped 0.65x..1.45x)
+		double sqSum = 0.0;
+		int sCount = 0;
+		for (int i = 0; i + 3 < byteCount; i += 16) {
+			short ls = (short) ((pcm[i + 1] << 8) | (pcm[i] & 0xFF));
+			float s = ls / 32768.0f;
+			sqSum += s * s;
+			sCount++;
 		}
-		boolean eqActive = Math.abs(bassGain - 1.0f) > 0.01f || Math.abs(midGain - 1.0f) > 0.01f || Math.abs(trebleGain - 1.0f) > 0.01f;
-		if (!eqActive && Math.abs(leftGain - 1.0f) < 0.005f && Math.abs(rightGain - 1.0f) < 0.005f) {
-			return;
+		if (sCount > 0) {
+			float rms = (float) Math.sqrt(sqSum / sCount);
+			if (rms > 0.02f) {
+				float desired = Math.max(0.65f, Math.min(1.45f, 0.22f / rms));
+				replayGain += (desired - replayGain) * 0.04f;
+			}
 		}
-		// Simple 1-pole crossover (~250Hz low / ~3.5kHz high at 44.1kHz)
-		final float lowAlpha = 0.035f;
-		final float highAlpha = 0.36f;
+
+		float totalL = leftGain * replayGain;
+		float totalR = rightGain * replayGain;
 		for (int i = 0; i + 3 < byteCount; i += 4) {
 			short ls = (short) ((pcm[i + 1] << 8) | (pcm[i] & 0xFF));
 			short rs = (short) ((pcm[i + 3] << 8) | (pcm[i + 2] & 0xFF));
 			float lf = ls / 32768.0f;
 			float rf = rs / 32768.0f;
 			if (eqActive) {
-				eqLowL += lowAlpha * (lf - eqLowL);
-				eqLowR += lowAlpha * (rf - eqLowR);
-				eqHighL += highAlpha * (lf - eqHighL);
-				eqHighR += highAlpha * (rf - eqHighR);
-				float hpL = lf - eqHighL;
-				float hpR = rf - eqHighR;
-				float midL = lf - eqLowL - hpL;
-				float midR = rf - eqLowR - hpR;
-				lf = eqLowL * bassGain + midL * midGain + hpL * trebleGain;
-				rf = eqLowR * bassGain + midR * midGain + hpR * trebleGain;
+				lf = bqHigh.processL(bqMid.processL(bqLow.processL(lf)));
+				rf = bqHigh.processR(bqMid.processR(bqLow.processR(rf)));
 			}
-			lf *= leftGain;
-			rf *= rightGain;
+			lf *= totalL;
+			rf *= totalR;
 			// Soft-clipping tanh limiter prevents harsh distortion at high preamp/bass
 			if (Math.abs(lf) > 0.85f) lf = (float) Math.tanh(lf);
 			if (Math.abs(rf) > 0.85f) rf = (float) Math.tanh(rf);
