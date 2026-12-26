@@ -34,8 +34,8 @@ public final class GradientRenderer {
 			String ch = String.valueOf(text.charAt(i));
 			float t = len <= 1 ? 0.0f : (float) i / (float) (len - 1);
 			int col = ClarityTheme.withAlpha(ClarityGradientTheme.sample(preset, t, speed, true), alpha);
-			g.drawString(font, ch, cx, y, col, shadow);
-			cx += font.width(ch);
+			g.drawString(font, ClarityFont.text(ch), cx, y, col, shadow);
+			cx += ClarityFont.width(font, ch);
 		}
 	}
 }

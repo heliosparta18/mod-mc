@@ -3,6 +3,7 @@ package com.daffacandi.claritystream.client.music.render;
 import com.daffacandi.claritystream.client.music.audio.BubbleSfxEngine;
 import com.daffacandi.claritystream.client.music.audio.MusicProvider;
 import com.daffacandi.claritystream.client.music.core.MusicConfig;
+import com.daffacandi.claritystream.client.music.core.ShuffleDeck;
 import com.daffacandi.claritystream.client.music.core.TrackState;
 import com.daffacandi.claritystream.client.render.GlassRenderer;
 import net.minecraft.client.gui.Font;
@@ -16,10 +17,7 @@ import java.util.Random;
  */
 public final class FloatingWaveformDock {
 	public static final int DOCK_H = 32;
-	private static final int BARS = 44;
 
-	private String lastTrackId = "";
-	private final float[] baseHeights = new float[BARS];
 	private boolean draggingSeek = false;
 	private int waveX, waveY, waveW;
 
@@ -27,117 +25,157 @@ public final class FloatingWaveformDock {
 		return draggingSeek;
 	}
 
-	private void ensurePattern(String trackId) {
-		String id = trackId == null ? "" : trackId;
-		if (id.equals(lastTrackId)) return;
-		lastTrackId = id;
-		Random rnd = new Random(id.isEmpty() ? 42L : id.hashCode());
-		for (int i = 0; i < BARS; i++) {
-			float envelope = 0.45f + 0.55f * (float) Math.sin((float) i / (BARS - 1) * Math.PI);
-			baseHeights[i] = Math.max(0.18f, Math.min(1.0f, (0.28f + rnd.nextFloat() * 0.72f) * envelope));
-		}
-	}
-
 	public void render(GuiGraphics g, Font font, MusicGlassRenderer renderer,
 					   TrackState state, float[] spectrum,
 					   int mainX, int mainY, int mainW, int mainH, int screenH,
 					   int mx, int my, float alpha) {
-		ensurePattern(state.trackId());
 		int dockW = Math.min(440, mainW);
 		int dockX = mainX + (mainW - dockW) / 2;
-		int dockY = Math.min(screenH - DOCK_H - 4, mainY + mainH + Math.round(6 + (1.0f - alpha) * 14));
+		int dockY = Math.min(mainY + mainH + 10, screenH - DOCK_H - 14) + Math.round((1.0f - alpha) * 14);
+		if (dockY + DOCK_H > screenH - 10) {
+			dockY = screenH - DOCK_H - 10;
+		}
 
 		ClarityThemeConfig tc = ClarityThemeConfig.get();
 		int winBg = DynamicColorResolver.resolve(tc.windowGlass, 0.5f, spectrum);
 		int brdCol = DynamicColorResolver.resolve(tc.cardBorder, 0.5f, spectrum);
 		int accCol = DynamicColorResolver.resolve(tc.accentAndControls, 0.5f, spectrum);
 
+		if (tc.isRgbAmbient()) {
+			GlassRenderer.renderGlassPanelWithColor(g, dockX - 3, dockY - 3, dockW + 6, DOCK_H + 6, 18.0f,
+					ClarityThemeConfig.sampleRgbAccent(0.08f, alpha * 0.20f), 0.0f);
+		}
 		GlassRenderer.renderGlassPanelWithColor(g, dockX - 1, dockY - 1, dockW + 2, DOCK_H + 2, 16.0f,
 				ClarityTheme.withAlpha(brdCol, alpha * 0.85f), 0.0f);
 		GlassRenderer.renderGlassPanelWithColor(g, dockX, dockY, dockW, DOCK_H, 15.0f,
 				ClarityTheme.withAlpha(winBg, alpha * 0.94f), 0.30f * alpha);
 
-		// Left: Mini cover + Transport (|<  Play  >|)
+		// Left: Mini cover + Precision geometric Transport icons (Skip Back / Play-Pause / Skip Forward)
 		renderer.renderAlbumArt(g, state.albumArtTexture(), dockX + 8, dockY + 6, 20, 5.0f, alpha);
 		int ctrlX = dockX + 34;
-		g.drawString(font, "|<", ctrlX, dockY + 12,
-				inside(mx, my, ctrlX - 2, dockY + 6, 14, 20) ? 0xFFFFFFFF : 0xFFCBD5E1, false);
+		int prevCol = inside(mx, my, ctrlX - 2, dockY + 6, 14, 20) ? 0xFFFFFFFF : 0xFFCBD5E1;
+		drawSkipIcon(g, ctrlX + 5, dockY + 16, true, ClarityTheme.withAlpha(prevCol, alpha));
 		int playX = ctrlX + 16;
 		int playSize = 18;
 		boolean playHov = inside(mx, my, playX, dockY + 7, playSize, playSize);
 		GlassRenderer.renderGlassPanelWithColor(g, playX, dockY + 7, playSize, playSize, 9.0f,
 				ClarityTheme.withAlpha(playHov ? 0xFFFFFFFF : accCol, alpha), 0.1f * alpha);
-		String pGlyph = state.playing() ? "||" : "▶";
-		g.drawString(font, pGlyph, playX + (playSize - font.width(pGlyph)) / 2, dockY + 12, 0xFF0D1017, false);
+		drawPlayPauseIcon(g, playX + playSize / 2, dockY + 16, state.playing(), ClarityTheme.withAlpha(0xFF0D1017, alpha));
 		int nextX = playX + 22;
-		g.drawString(font, ">|", nextX, dockY + 12,
-				inside(mx, my, nextX - 2, dockY + 6, 14, 20) ? 0xFFFFFFFF : 0xFFCBD5E1, false);
+		int nextCol = inside(mx, my, nextX - 2, dockY + 6, 14, 20) ? 0xFFFFFFFF : 0xFFCBD5E1;
+		drawSkipIcon(g, nextX + 5, dockY + 16, false, ClarityTheme.withAlpha(nextCol, alpha));
 
-		// Right: Timestamp + Lyrics pill
+		// Right: Timestamp + Lyrics pill + ... (Dynamic Island toggle)
 		MusicConfig mCfg = MusicConfig.get();
 		String timeStr = formatTime(state.positionMs()) + "/" + formatTime(state.durationMs());
-		int lyrW = 30;
-		int lyrX = dockX + dockW - lyrW - 8;
+		int moreW = 20;
+		int moreX = dockX + dockW - moreW - 6;
+		boolean moreHov = inside(mx, my, moreX, dockY + 8, moreW, 16);
+		GlassRenderer.renderGlassPanelWithColor(g, moreX, dockY + 8, moreW, 16, 8.0f,
+				ClarityTheme.withAlpha(DynamicIslandOverlay.isExpanded() ? 0x44FFFFFF : (moreHov ? 0x33FFFFFF : 0x18FFFFFF), alpha), 0.0f);
+		g.drawString(font, ClarityFont.text("..."), moreX + (moreW - font.width("...")) / 2, dockY + 12,
+				DynamicIslandOverlay.isExpanded() ? 0xFFFFFFFF : 0xFFCBD5E1, false);
+		// Manual volume controls (-  pct%  +) replacing removed volume keybinds
+		int volPct = Math.round(mCfg.volume * 100.0f);
+		int volPlusX = moreX - 15;
+		int volValW = font.width("100%");
+		int volMinusX = volPlusX - volValW - 14;
+		boolean vmHov = inside(mx, my, volMinusX, dockY + 8, 12, 16);
+		boolean vpHov = inside(mx, my, volPlusX, dockY + 8, 12, 16);
+		g.drawString(font, ClarityFont.text("-"), volMinusX + 3, dockY + 12, vmHov ? 0xFFFFFFFF : 0xFF94A3B8, false);
+		String volStr = volPct + "%";
+		g.drawString(font, ClarityFont.text(volStr), volMinusX + 12 + (volValW - font.width(volStr)) / 2, dockY + 12, 0xFFE2E8F0, false);
+		g.drawString(font, ClarityFont.text("+"), volPlusX + 3, dockY + 12, vpHov ? 0xFFFFFFFF : 0xFF94A3B8, false);
+		int lyrW = 26;
+		int lyrX = volMinusX - lyrW - 4;
+		int shfW = 26;
+		int shfX = lyrX - shfW - 4;
 		int timeW = font.width(timeStr);
-		int timeX = lyrX - timeW - 8;
-		g.drawString(font, timeStr, timeX, dockY + 12, 0xFF94A3B8, false);
+		int timeX = shfX - timeW - 6;
+		g.drawString(font, ClarityFont.text(timeStr), timeX, dockY + 12, 0xFF94A3B8, false);
+		boolean shfHov = inside(mx, my, shfX, dockY + 8, shfW, 16);
+		GlassRenderer.renderGlassPanelWithColor(g, shfX, dockY + 8, shfW, 16, 8.0f,
+				ClarityTheme.withAlpha(mCfg.shuffleEnabled ? ((0x44 << 24) | (accCol & 0x00FFFFFF)) : (shfHov ? 0x33FFFFFF : 0x18FFFFFF), alpha), 0.0f);
+		g.drawString(font, ClarityFont.text("Shf"), shfX + (shfW - ClarityFont.width(font, "Shf")) / 2, dockY + 12,
+				mCfg.shuffleEnabled ? 0xFFFFFFFF : 0xFF94A3B8, false);
 		boolean lyrHov = inside(mx, my, lyrX, dockY + 8, lyrW, 16);
 		GlassRenderer.renderGlassPanelWithColor(g, lyrX, dockY + 8, lyrW, 16, 8.0f,
 				ClarityTheme.withAlpha(mCfg.showLyrics ? ((0x44 << 24) | (accCol & 0x00FFFFFF)) : (lyrHov ? 0x33FFFFFF : 0x18FFFFFF), alpha), 0.0f);
-		g.drawString(font, "Lyr", lyrX + (lyrW - font.width("Lyr")) / 2, dockY + 12,
+		g.drawString(font, ClarityFont.text("Lyr"), lyrX + (lyrW - font.width("Lyr")) / 2, dockY + 12,
 				mCfg.showLyrics ? 0xFFFFFFFF : 0xFF94A3B8, false);
 
-		// Center: 44-Bar Interactive Waveform Scrubber
+		// Center: Samsung One UI-style 3-layer solid wave progress scrubber (NO gradients)
 		waveX = nextX + 18;
 		waveY = dockY + 6;
 		waveW = Math.max(40, timeX - waveX - 8);
 		float prog = Math.max(0.0f, Math.min(1.0f, state.progress()));
-		int barCount = Math.min(BARS, Math.max(16, waveW / 3));
-		int step = Math.max(2, waveW / barCount);
-		int barW = Math.max(1, step - 1);
-		int maxH = 19;
-
-		for (int i = 0; i < barCount; i++) {
-			float ratio = (float) i / (float) Math.max(1, barCount - 1);
-			int specIdx = spectrum.length > 0 ? Math.min(spectrum.length - 1, (i * spectrum.length) / barCount) : 0;
-			float live = state.playing() && spectrum.length > 0 ? (0.45f + 0.85f * spectrum[specIdx]) : 0.65f;
-			int bh = Math.max(3, Math.min(maxH, Math.round(baseHeights[i % BARS] * maxH * live)));
-			int bx = waveX + i * step;
-			int by = waveY + (maxH - bh) / 2;
-			boolean played = ratio <= prog;
-			int col = played
-					? ClarityTheme.withAlpha(DynamicColorResolver.resolveBar(tc.waveformAndVisualizer, i, barCount, spectrum), alpha)
-					: ClarityTheme.withAlpha(0x38FFFFFF, alpha);
-			g.fill(bx, by, bx + barW, by + bh, col);
-		}
+		int waveBaseRgb = PosterColorExtractor.getDominantRgb(state.albumArtTexture());
+		SamsungWaveRenderer.render(g, waveX, dockY + 21, waveW, 13, prog, waveBaseRgb, state.playing(), alpha, true);
 	}
 
 	public boolean mouseClicked(double mx, double my, int mainX, int mainY, int mainW, int mainH, int screenH,
 								TrackState state, MusicProvider provider) {
 		int dockW = Math.min(440, mainW);
 		int dockX = mainX + (mainW - dockW) / 2;
-		int dockY = Math.min(screenH - DOCK_H - 4, mainY + mainH + 6);
+		int dockY = Math.min(mainY + mainH + 10, screenH - DOCK_H - 14);
+		if (dockY + DOCK_H > screenH - 10) {
+			dockY = screenH - DOCK_H - 10;
+		}
 		if (!inside(mx, my, dockX, dockY, dockW, DOCK_H)) {
 			return false;
 		}
 		int ctrlX = dockX + 34;
 		int playX = ctrlX + 16;
 		int nextX = playX + 22;
-		int lyrW = 30;
-		int lyrX = dockX + dockW - lyrW - 8;
+		int moreW = 20;
+		int moreX = dockX + dockW - moreW - 6;
+		int volPlusX = moreX - 15;
+		int volValW = net.minecraft.client.Minecraft.getInstance().font.width("100%");
+		int volMinusX = volPlusX - volValW - 14;
+		int lyrW = 26;
+		int lyrX = volMinusX - lyrW - 4;
+		int shfW = 26;
+		int shfX = lyrX - shfW - 4;
+
+		if (inside(mx, my, shfX, dockY + 6, shfW, 20)) {
+			MusicConfig cfg = MusicConfig.get();
+			cfg.shuffleEnabled = !cfg.shuffleEnabled;
+			cfg.save();
+			BubbleSfxEngine.get().play(cfg.shuffleEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF);
+			return true;
+		}
+
+		if (inside(mx, my, volMinusX, dockY + 6, 12, 20)) {
+			com.daffacandi.claritystream.client.music.core.MusicManager.get().adjustVolume(-0.05f);
+			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+			return true;
+		}
+		if (inside(mx, my, volPlusX, dockY + 6, 12, 20)) {
+			com.daffacandi.claritystream.client.music.core.MusicManager.get().adjustVolume(0.05f);
+			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+			return true;
+		}
 
 		if (inside(mx, my, ctrlX - 2, dockY + 4, 14, 24)) {
+			if (!ShuffleDeck.allowAction("prev", 180L)) return true;
 			provider.previous();
 			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
 			return true;
 		}
 		if (inside(mx, my, playX, dockY + 5, 18, 22)) {
+			if (!ShuffleDeck.allowAction("play", 160L)) return true;
 			provider.togglePlayPause();
 			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
 			return true;
 		}
 		if (inside(mx, my, nextX - 2, dockY + 4, 14, 24)) {
+			if (!ShuffleDeck.allowAction("next", 180L)) return true;
 			provider.next();
+			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
+			return true;
+		}
+		if (inside(mx, my, moreX, dockY + 6, moreW, 20)) {
+			DynamicIslandOverlay.toggleExpanded();
 			BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
 			return true;
 		}
@@ -171,6 +209,16 @@ public final class FloatingWaveformDock {
 		if (state.durationMs() <= 0L || waveW <= 0) return;
 		float ratio = (float) Math.max(0.0, Math.min(1.0, (mx - waveX) / waveW));
 		provider.seekTo((long) (state.durationMs() * ratio));
+	}
+
+	private static void drawPlayPauseIcon(GuiGraphics g, int cx, int cy, boolean playing, int color) {
+		int s = 10;
+		ClarityFont.drawIcon(g, playing ? ClarityFont.ICON_PAUSE : ClarityFont.ICON_PLAY, cx - s / 2, cy - s / 2, s, color);
+	}
+
+	private static void drawSkipIcon(GuiGraphics g, int cx, int cy, boolean isBack, int color) {
+		int s = 10;
+		ClarityFont.drawIcon(g, isBack ? ClarityFont.ICON_SKIP_BACK : ClarityFont.ICON_SKIP_FORWARD, cx - s / 2, cy - s / 2, s, color);
 	}
 
 	private static String formatTime(long ms) {

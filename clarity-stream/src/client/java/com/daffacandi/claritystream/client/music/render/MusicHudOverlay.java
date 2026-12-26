@@ -80,24 +80,26 @@ public final class MusicHudOverlay {
 
 		GlassConfig glassCfg = GlassConfig.get();
 		MusicGlassRenderer renderer = manager.renderer();
-		renderer.beginFrame(g, glassCfg);
+		renderer.beginFrame(g, glassCfg, false);
 
 		int screenW = g.guiWidth();
 		int screenH = g.guiHeight();
 		Font font = mc.font;
 
-		if (musicCfg.hudStyle == MusicConfig.HudStyle.MINIMAL_CARD) {
-			renderMinimalCard(g, font, renderer, track, musicCfg, glassCfg, screenW, screenH);
-		} else {
-			renderVinylWaveCard(g, font, renderer, manager, track, musicCfg, glassCfg, screenW, screenH);
+		if (musicCfg.showNowPlayingHud) {
+			float scale = Math.max(0.5f, Math.min(1.6f, musicCfg.hudScale));
+			if (musicCfg.hudStyle == MusicConfig.HudStyle.MINIMAL_CARD) {
+				int x = computePanelX(screenW, Math.round(MINIMAL_W * scale), musicCfg);
+				int y = computePanelY(screenH, Math.round(MINIMAL_H * scale), musicCfg);
+				renderScaled(g, x, y, scale, () -> renderMinimalCard(g, font, renderer, track, musicCfg, glassCfg, x, y));
+			} else {
+				int x = computePanelX(screenW, Math.round(VINYL_W * scale), musicCfg);
+				int y = computePanelY(screenH, Math.round(VINYL_H * scale), musicCfg);
+				renderScaled(g, x, y, scale, () -> renderVinylWaveCard(g, font, renderer, manager, track, musicCfg, glassCfg, x, y));
+			}
 		}
 
-		// State 1 — Always-visible Dual Capsule Pill (Clock Pill + Media Pill, works Play OR Pause!)
-		renderState1DualPill(g, font, renderer, track, musicCfg, screenW);
-
-		if (musicCfg.showLyrics && track.hasTrack() && track.playing()) {
-			renderTopKaraokeLyrics(g, font, renderer, track, musicCfg, glassCfg, screenW);
-		}
+		// Secondary top lyrics pill removed so Dynamic Island stays minimalist & unobstructed
 	}
 
 	private static void renderState1DualPill(GuiGraphics g, Font font, MusicGlassRenderer renderer,
@@ -125,7 +127,7 @@ public final class MusicHudOverlay {
 		g.fill(startX + 7, y + 1, startX + clockW - 7, y + 2, ClarityTheme.withAlpha(0x38FFFFFF, animatedAlpha));
 		int dotCol = track.playing() ? 0xFF4ADE80 : 0xFF94A3B8;
 		g.fill(startX + 6, y + 9, startX + 10, y + 13, ClarityTheme.withAlpha(dotCol, animatedAlpha));
-		g.drawString(font, timeStr, startX + 13, y + 7, ClarityTheme.withAlpha(txtPrimary, animatedAlpha), false);
+		g.drawString(font, ClarityFont.text(timeStr), startX + 13, y + 7, ClarityTheme.withAlpha(txtPrimary, animatedAlpha), false);
 
 		// Right: Media Pill (Cover + Title + Artist + circular Play/Pause + Next)
 		int mx = startX + clockW + gap;
@@ -138,22 +140,36 @@ public final class MusicHudOverlay {
 		renderer.renderAlbumArt(g, track.albumArtTexture(), mx + 4, y + 3, 16, 5.0f, animatedAlpha);
 		String title = track.hasTrack() ? trimLyric(font, track.title(), 80) : "Not Playing";
 		String artist = track.hasTrack() ? trimLyric(font, track.artist(), 80) : "Paused";
-		g.drawString(font, title, mx + 24, y + 3, ClarityTheme.withAlpha(txtPrimary, animatedAlpha), false);
-		g.drawString(font, artist, mx + 24, y + 12, ClarityTheme.withAlpha(0xFF94A3B8, animatedAlpha), false);
+		g.drawString(font, ClarityFont.text(title), mx + 24, y + 3, ClarityTheme.withAlpha(txtPrimary, animatedAlpha), false);
+		g.drawString(font, ClarityFont.text(artist), mx + 24, y + 12, ClarityTheme.withAlpha(0xFF94A3B8, animatedAlpha), false);
 
 		// Circular Play/Pause button + Next glyph
 		int btnX = mx + mediaW - 30;
 		GlassRenderer.renderGlassPanelWithColor(g, btnX, y + 4, 14, 14, 7.0f,
 				ClarityTheme.withAlpha(track.playing() ? 0xFFFFFFFF : accCol, animatedAlpha), 0.0f);
 		String glyph = track.playing() ? "||" : "▶";
-		g.drawString(font, glyph, btnX + (14 - font.width(glyph)) / 2, y + 7, 0xFF0B0E14, false);
-		g.drawString(font, ">|", mx + mediaW - 13, y + 7, ClarityTheme.withAlpha(txtPrimary, animatedAlpha), false);
+		g.drawString(font, ClarityFont.text(glyph), btnX + (14 - font.width(glyph)) / 2, y + 7, 0xFF0B0E14, false);
+		g.drawString(font, ClarityFont.text(">|"), mx + mediaW - 13, y + 7, ClarityTheme.withAlpha(txtPrimary, animatedAlpha), false);
+	}
+
+	private static void renderScaled(GuiGraphics g, int x, int y, float scale, Runnable draw) {
+		if (Math.abs(scale - 1.0f) < 0.01f) {
+			draw.run();
+			return;
+		}
+		g.pose().pushMatrix();
+		g.pose().translate(x, y);
+		g.pose().scale(scale, scale);
+		g.pose().translate(-x, -y);
+		try {
+			draw.run();
+		} finally {
+			g.pose().popMatrix();
+		}
 	}
 
 	private static void renderMinimalCard(GuiGraphics g, Font font, MusicGlassRenderer renderer, TrackState track,
-										  MusicConfig musicCfg, GlassConfig glassCfg, int screenW, int screenH) {
-		int x = computePanelX(screenW, MINIMAL_W, musicCfg);
-		int y = computePanelY(screenH, MINIMAL_H, musicCfg);
+										  MusicConfig musicCfg, GlassConfig glassCfg, int x, int y) {
 		renderer.renderPanel(g, x, y, MINIMAL_W, MINIMAL_H, animatedAlpha, 10.0f, glassCfg);
 
 		int artX = x + 7;
@@ -171,39 +187,54 @@ public final class MusicHudOverlay {
 		if (font.width(artistLine) > textMaxW) {
 			artistLine = font.plainSubstrByWidth(artistLine, Math.max(4, textMaxW - 6)) + "...";
 		}
-		g.drawString(font, artistLine, textX, y + 23, artistColor, false);
+		g.drawString(font, ClarityFont.text(artistLine), textX, y + 23, artistColor, false);
 	}
 
 	private static void renderVinylWaveCard(GuiGraphics g, Font font, MusicGlassRenderer renderer, MusicManager manager,
 											TrackState track, MusicConfig musicCfg, GlassConfig glassCfg,
-											int screenW, int screenH) {
+											int x, int y) {
 		float targetSpin = track.playing() ? SPIN_RAD_PER_SEC : 0.0f;
 		spinSpeed = GlassAnimator.step(spinSpeed, targetSpin, 6.0f);
 		vinylAngleRad = (vinylAngleRad + spinSpeed * GlassAnimator.dt()) % (float) (Math.PI * 2.0);
 
-		int x = computePanelX(screenW, VINYL_W, musicCfg);
-		int y = computePanelY(screenH, VINYL_H, musicCfg);
 		renderer.renderPanel(g, x, y, VINYL_W, VINYL_H, animatedAlpha, 14.0f, glassCfg);
 
-		int discX = x + 8;
-		int discY = y + (VINYL_H - DISC_SIZE) / 2;
-		renderer.renderVinylDisc(g, track.albumArtTexture(), discX, discY, DISC_SIZE, vinylAngleRad, animatedAlpha);
+		int artX = x + 8;
+		int artY = y + (VINYL_H - DISC_SIZE) / 2;
+		float artCx = artX + DISC_SIZE * 0.5f;
+		float artCy = artY + DISC_SIZE * 0.5f;
+		// Centered circular frame + rotating album art (spins only while playing, pauses at last angle)
+		GlassRenderer.renderGlassPanelWithColor(g, artX - 1, artY - 1, DISC_SIZE + 2, DISC_SIZE + 2, (DISC_SIZE + 2) * 0.5f,
+				withAlpha(0x44FFFFFF, animatedAlpha), 0.0f);
+		g.pose().pushMatrix();
+		g.pose().translate(artCx, artCy);
+		g.pose().rotate(vinylAngleRad);
+		g.pose().translate(-artCx, -artCy);
+		try {
+			renderer.renderAlbumArt(g, track.albumArtTexture(), artX, artY, DISC_SIZE, DISC_SIZE * 0.5f, animatedAlpha);
+		} finally {
+			g.pose().popMatrix();
+		}
 
-		int textX = discX + DISC_SIZE + 10;
+		int textX = artX + DISC_SIZE + 10;
 		int textMaxW = VINYL_W - (textX - x) - 10;
 		int titleColor = withAlpha(renderer.palette().primaryTextArgb, animatedAlpha);
 		int artistColor = withAlpha(renderer.palette().secondaryTextArgb, animatedAlpha);
 
-		drawMarqueeText(g, font, track.trackId(), track.title(), textX, y + 7, textMaxW, titleColor);
+		g.enableScissor(textX, y + 4, textX + textMaxW, y + VINYL_H - 4);
+		try {
+			String safeTitle = trimLyric(font, track.hasTrack() ? track.title() : "No Track Playing", textMaxW);
+			g.drawString(font, ClarityFont.text(safeTitle), textX, y + 7, titleColor, false);
 
-		String artistLine = (track.playing() ? "▶ " : "⏸ ") + track.artist();
-		if (font.width(artistLine) > textMaxW) {
-			artistLine = font.plainSubstrByWidth(artistLine, Math.max(4, textMaxW - 6)) + "...";
+			String artistLine = (track.playing() ? "▶ " : "⏸ ") + (track.hasTrack() ? track.artist() : "Clarity Stream");
+			g.drawString(font, ClarityFont.text(trimLyric(font, artistLine, textMaxW)), textX, y + 18, artistColor, false);
+		} finally {
+			g.disableScissor();
 		}
-		g.drawString(font, artistLine, textX, y + 18, artistColor, false);
 
-		renderer.renderWaveBars(g, textX, y + 29, textMaxW, 11, smoothedWaves, animatedAlpha);
-		renderer.renderProgressBar(g, textX, y + VINYL_H - 7, textMaxW, 3, track.progress(), animatedAlpha);
+		// Samsung One UI-style 3-layer solid wave (NO gradients, NO dots)
+		int waveBaseRgb = PosterColorExtractor.getDominantRgb(track.albumArtTexture());
+		SamsungWaveRenderer.render(g, textX, y + VINYL_H - 9, textMaxW, 13, track.progress(), waveBaseRgb, track.playing(), animatedAlpha, false);
 	}
 
 	private static void renderTopKaraokeLyrics(GuiGraphics g, Font font, MusicGlassRenderer renderer,
@@ -308,7 +339,7 @@ public final class MusicHudOverlay {
 		int eqX = px + pillW - eqW - 7;
 		boolean isBuffering = (MusicManager.get().provider() instanceof com.daffacandi.claritystream.client.music.audio.HybridMusicProvider h) && h.isBuffering();
 		if (track.errorMessage() != null && !track.errorMessage().isBlank()) {
-			g.drawString(font, "!", eqX + 4, py + 7, withAlpha(0xFFF87171, animatedAlpha), true);
+			g.drawString(font, ClarityFont.text("!"), eqX + 4, py + 7, withAlpha(0xFFF87171, animatedAlpha), true);
 		} else if (isBuffering) {
 			int pulseIdx = (int) ((System.currentTimeMillis() / 180L) % 4L);
 			for (int b = 0; b < 4; b++) {
@@ -382,7 +413,7 @@ public final class MusicHudOverlay {
 
 		int textW = font.width(text);
 		if (textW <= maxW) {
-			g.drawString(font, text, x, y, color, false);
+			g.drawString(font, ClarityFont.text(text), x, y, color, false);
 			return;
 		}
 
@@ -391,9 +422,12 @@ public final class MusicHudOverlay {
 
 		int scrollX = x - Math.round(marqueeOffsetPx);
 		g.enableScissor(x, y - 1, x + maxW, y + 10);
-		g.drawString(font, text, scrollX, y, color, false);
-		g.drawString(font, text, scrollX + loopSpan, y, color, false);
-		g.disableScissor();
+		try {
+			g.drawString(font, ClarityFont.text(text), scrollX, y, color, false);
+			g.drawString(font, ClarityFont.text(text), scrollX + loopSpan, y, color, false);
+		} finally {
+			g.disableScissor();
+		}
 	}
 
 	private static int computePanelX(int screenW, int panelW, MusicConfig cfg) {

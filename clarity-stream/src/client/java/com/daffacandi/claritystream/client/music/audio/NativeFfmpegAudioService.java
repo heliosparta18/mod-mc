@@ -37,7 +37,9 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class NativeFfmpegAudioService implements AutoCloseable {
 	private static final Logger LOGGER = LoggerFactory.getLogger("ClarityFFmpeg");
 	private static final AudioFormat OUT_FORMAT = new AudioFormat(44100.0f, 16, 2, true, false);
-	private static final int LINE_BUFFER_BYTES = 8192;
+	private static final int LINE_BUFFER_BYTES = 131072; // ~743ms buffer at 44.1kHz stereo 16-bit for glitch-free playback
+	private String cachedEqPreset = "";
+	private float cachedBassGain = 1.0f, cachedMidGain = 1.0f, cachedTrebleGain = 1.0f;
 
 	static {
 		try {
@@ -154,6 +156,11 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 		}
 	}
 
+	private final java.util.concurrent.atomic.AtomicInteger seekEpoch = new java.util.concurrent.atomic.AtomicInteger(0);
+	private long lastSeekAtMs = 0L;
+	// Lightweight real-time 3-band EQ state (Bass / Mid-Vocal / Treble) per channel (L/R)
+	private float eqLowL, eqLowR, eqHighL, eqHighR;
+
 	private void decodeAndPlay(long gen, String uri, @Nullable Map<String, String> headers, Callbacks cb) {
 		if (gen != generation.get()) return;
 
@@ -175,10 +182,12 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 				opts = new AVDictionary(null);
 				avutil.av_dict_set(opts, "reconnect", "1", 0);
 				avutil.av_dict_set(opts, "reconnect_streamed", "1", 0);
-				avutil.av_dict_set(opts, "reconnect_delay_max", "2", 0);
-				avutil.av_dict_set(opts, "rw_timeout", "5000000", 0);
-				avutil.av_dict_set(opts, "analyzeduration", "400000", 0);
-				avutil.av_dict_set(opts, "probesize", "400000", 0);
+				avutil.av_dict_set(opts, "reconnect_delay_max", "3", 0);
+				avutil.av_dict_set(opts, "rw_timeout", "7000000", 0);
+				avutil.av_dict_set(opts, "buffer_size", "262144", 0);
+				avutil.av_dict_set(opts, "analyzeduration", "500000", 0);
+				avutil.av_dict_set(opts, "probesize", "500000", 0);
+				avutil.av_dict_set(opts, "user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36", 0);
 				if (headers != null && !headers.isEmpty()) {
 					StringBuilder hb = new StringBuilder();
 					for (var e : headers.entrySet()) {
@@ -191,7 +200,7 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 			int openRet = avformat.avformat_open_input(fmtCtx, uri, null, opts);
 			if (openRet < 0) {
 				if (gen == generation.get()) {
-					cb.onError("FFmpeg open gagal (" + openRet + ")");
+					cb.onError("Stream tidak tersedia");
 				}
 				return;
 			}
@@ -261,12 +270,21 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 			while (gen == generation.get()) {
 				long seekTarget = pendingSeekMs.getAndSet(-1L);
 				if (seekTarget >= 0L) {
+					seekEpoch.incrementAndGet();
+					lastSeekAtMs = System.currentTimeMillis();
 					long ts = avutil.av_rescale_q(seekTarget * 1000L, avutil.av_get_time_base_q(), tb);
-					avformat.av_seek_frame(fmtCtx, streamIdx, ts, avformat.AVSEEK_FLAG_BACKWARD);
+					int seekRet = avformat.av_seek_frame(fmtCtx, streamIdx, ts, avformat.AVSEEK_FLAG_BACKWARD);
 					avcodec.avcodec_flush_buffers(codecCtx);
 					swresample.swr_init(swr);
 					line.flush();
-					currentPosMs = seekTarget;
+					if (seekRet >= 0) {
+						currentPosMs = seekTarget;
+					} else {
+						LOGGER.warn("[ClarityFFmpeg] Seek gagal (ret={}), mempertahankan posisi aman", seekRet);
+						paused.set(true);
+						cb.onPaused();
+						continue;
+					}
 				}
 
 				if (paused.get()) {
@@ -276,6 +294,13 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 
 				int readRet = avformat.av_read_frame(fmtCtx, pkt);
 				if (readRet < 0) {
+					// Do NOT trigger auto-next / onEnded immediately after a failed/unstable seek
+					if (System.currentTimeMillis() - lastSeekAtMs < 1800L) {
+						LOGGER.warn("[ClarityFFmpeg] EOF tepat setelah seek, pause aman alih-alih auto-skip");
+						paused.set(true);
+						cb.onPaused();
+						continue;
+					}
 					break;
 				}
 				if (pkt.stream_index() != streamIdx) {
@@ -359,14 +384,49 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 		float preamp = (float) Math.pow(10.0, cfg.preampDb / 20.0) * duckFactor;
 		float leftGain = (cfg.balance > 0.0f ? (1.0f - cfg.balance) : 1.0f) * preamp;
 		float rightGain = (cfg.balance < 0.0f ? (1.0f + cfg.balance) : 1.0f) * preamp;
-		if (Math.abs(leftGain - 1.0f) < 0.005f && Math.abs(rightGain - 1.0f) < 0.005f) {
+
+		// Real-time EQ preset + Vocal Boost linear gains (zero-GC cache, no restart required)
+		String preset = cfg.eqPreset == null ? "Flat" : cfg.eqPreset;
+		if (!preset.equals(cachedEqPreset)) {
+			cachedEqPreset = preset;
+			float[] eq = eqGainsForPreset(preset);
+			cachedBassGain = eq[0];
+			cachedMidGain = eq[1];
+			cachedTrebleGain = eq[2];
+		}
+		float bassGain = cachedBassGain;
+		float midGain = cachedMidGain;
+		float trebleGain = cachedTrebleGain;
+		if (cfg.vocalBoost) {
+			midGain *= 1.48f;
+			bassGain *= 0.84f;
+		}
+		boolean eqActive = Math.abs(bassGain - 1.0f) > 0.01f || Math.abs(midGain - 1.0f) > 0.01f || Math.abs(trebleGain - 1.0f) > 0.01f;
+		if (!eqActive && Math.abs(leftGain - 1.0f) < 0.005f && Math.abs(rightGain - 1.0f) < 0.005f) {
 			return;
 		}
+		// Simple 1-pole crossover (~250Hz low / ~3.5kHz high at 44.1kHz)
+		final float lowAlpha = 0.035f;
+		final float highAlpha = 0.36f;
 		for (int i = 0; i + 3 < byteCount; i += 4) {
 			short ls = (short) ((pcm[i + 1] << 8) | (pcm[i] & 0xFF));
 			short rs = (short) ((pcm[i + 3] << 8) | (pcm[i + 2] & 0xFF));
-			float lf = ls / 32768.0f * leftGain;
-			float rf = rs / 32768.0f * rightGain;
+			float lf = ls / 32768.0f;
+			float rf = rs / 32768.0f;
+			if (eqActive) {
+				eqLowL += lowAlpha * (lf - eqLowL);
+				eqLowR += lowAlpha * (rf - eqLowR);
+				eqHighL += highAlpha * (lf - eqHighL);
+				eqHighR += highAlpha * (rf - eqHighR);
+				float hpL = lf - eqHighL;
+				float hpR = rf - eqHighR;
+				float midL = lf - eqLowL - hpL;
+				float midR = rf - eqLowR - hpR;
+				lf = eqLowL * bassGain + midL * midGain + hpL * trebleGain;
+				rf = eqLowR * bassGain + midR * midGain + hpR * trebleGain;
+			}
+			lf *= leftGain;
+			rf *= rightGain;
 			// Soft-clipping tanh limiter prevents harsh distortion at high preamp/bass
 			if (Math.abs(lf) > 0.85f) lf = (float) Math.tanh(lf);
 			if (Math.abs(rf) > 0.85f) rf = (float) Math.tanh(rf);
@@ -377,6 +437,19 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 			pcm[i + 2] = (byte) (outR & 0xFF);
 			pcm[i + 3] = (byte) ((outR >>> 8) & 0xFF);
 		}
+	}
+
+	private static float[] eqGainsForPreset(String preset) {
+		if (preset == null) return new float[]{1.0f, 1.0f, 1.0f};
+		return switch (preset.toLowerCase(java.util.Locale.ROOT)) {
+			case "bass boost", "bass" -> new float[]{1.65f, 0.95f, 1.00f};
+			case "edm" -> new float[]{1.55f, 0.82f, 1.45f};
+			case "pop" -> new float[]{1.18f, 1.28f, 1.22f};
+			case "rock" -> new float[]{1.35f, 0.88f, 1.38f};
+			case "lo-fi", "lofi" -> new float[]{1.25f, 1.05f, 0.52f};
+			case "vocal" -> new float[]{0.82f, 1.55f, 1.15f};
+			default -> new float[]{1.0f, 1.0f, 1.0f};
+		};
 	}
 
 	private static void applyLineVolume(SourceDataLine line, float linearVolume) {

@@ -17,14 +17,13 @@ in ivec2 UV2;
 
 out vec2 texCoord0;
 out vec4 vertexColor;
-flat out vec3 artRect;
+flat out vec2 artParams;
 
 void main() {
     gl_Position = ProjMat * ModelViewMat * vec4(Position, 1.0);
     texCoord0 = UV0;
     vertexColor = Color * ColorModulator;
-    float radius = float(UV2.x) * 0.01;
-    float halfW = float((UV2.y >> 12) & 0xFFF) * 0.5;
-    float halfH = float(UV2.y & 0xFFF) * 0.5;
-    artRect = vec3(radius, halfW, halfH);
+    float normRadius = clamp(float(UV2.x) * 0.0001, 0.0, 0.5);
+    float aspect = clamp(float(UV2.y) * 0.001, 0.1, 10.0);
+    artParams = vec2(normRadius, aspect);
 }

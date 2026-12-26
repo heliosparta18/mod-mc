@@ -40,9 +40,12 @@ public final class MusicGlassRenderer implements AutoCloseable {
 	private static final boolean IRIS_LOADED = FabricLoader.getInstance().isModLoaded("iris");
 
 	private final AdaptivePalette palette = new AdaptivePalette();
-	private final Matrix3x2f scratchPose = new Matrix3x2f();
 
-	private boolean shaderFallbackActive = false;
+
+	private long shaderFallbackUntilMs = 0L;
+	private boolean isFallbackActive() {
+		return System.currentTimeMillis() < shaderFallbackUntilMs;
+	}
 	private int lastWindowW = -1;
 	private int lastWindowH = -1;
 
@@ -52,6 +55,10 @@ public final class MusicGlassRenderer implements AutoCloseable {
 	private GpuTextureView cachedArtView;
 
 	public void beginFrame(GuiGraphics g, GlassConfig cfg) {
+		beginFrame(g, cfg, true);
+	}
+
+	public void beginFrame(GuiGraphics g, GlassConfig cfg, boolean applyScreenBlur) {
 		Minecraft mc = Minecraft.getInstance();
 		int w = mc.getWindow().getWidth();
 		int h = mc.getWindow().getHeight();
@@ -67,9 +74,11 @@ public final class MusicGlassRenderer implements AutoCloseable {
 		}
 		try {
 			GlassRenderer.captureBackdrop();
-			GlassRenderer.applyBlur(g, cfg);
+			if (applyScreenBlur) {
+				GlassRenderer.applyBlur(g, cfg);
+			}
 		} catch (Throwable t) {
-			shaderFallbackActive = true;
+			shaderFallbackUntilMs = System.currentTimeMillis() + 5000L;
 		}
 	}
 
@@ -77,7 +86,7 @@ public final class MusicGlassRenderer implements AutoCloseable {
 		if (alpha <= 0.005f || w <= 0 || h <= 0) {
 			return;
 		}
-		if (shaderFallbackActive || com.daffacandi.claritystream.client.music.core.MusicConfig.get().performanceMode || isIrisShaderPackActive()) {
+		if (isFallbackActive() || com.daffacandi.claritystream.client.music.core.MusicConfig.get().performanceMode || isIrisShaderPackActive()) {
 			int bg = applyAlpha(palette.fallbackPanelArgb, alpha);
 			int rim = applyAlpha(0x55FFFFFF, alpha);
 			GlassRenderer.renderGlassPanelWithColor(g, x, y, w, h, radius, bg, 0.55f * alpha);
@@ -96,7 +105,7 @@ public final class MusicGlassRenderer implements AutoCloseable {
 			return;
 		}
 		GpuTextureView view = resolveArtView(texId);
-		if (view == null || shaderFallbackActive) {
+		if (view == null || isFallbackActive()) {
 			int placeholderBg = applyAlpha(0x661E2430, alpha);
 			GlassRenderer.renderGlassPanelWithColor(g, x, y, w, h, radius, placeholderBg, 0.35f * alpha);
 			int noteCol = applyAlpha(0xAA94A3B8, alpha);
@@ -112,16 +121,25 @@ public final class MusicGlassRenderer implements AutoCloseable {
 			return;
 		}
 
-		int guiScale = Math.max(1, Minecraft.getInstance().getWindow().getGuiScale());
-		int scaledW = Math.min(4095, w * guiScale);
-		int scaledH = Math.min(4095, h * guiScale);
-		int u2 = Math.max(0, Math.min(4800, Math.round(radius * guiScale * 100.0f)));
-		int v2 = (scaledW << 12) | scaledH;
+		// Normalized values fit safely inside signed 16-bit short UV2 (never overflow at any guiScale)
+		float minDim = Math.max(1.0f, Math.min(w, h));
+		int u2 = Math.max(0, Math.min(5000, Math.round(Math.min(0.5f, radius / minDim) * 10000.0f)));
+		int v2 = Math.max(100, Math.min(10000, Math.round((w / Math.max(1.0f, (float) h)) * 1000.0f)));
 		int tint = (Math.round(alpha * 255.0f) << 24) | 0xFFFFFF;
 
-		scratchPose.set(g.pose());
+		final Matrix3x2f poseCopy = new Matrix3x2f(g.pose());
 		ScreenRectangle scissor = g.scissorStack.peek();
-		ScreenRectangle bounds = new ScreenRectangle(x, y, w, h);
+		float bx0 = Math.min(Math.min(transformX(poseCopy, x, y), transformX(poseCopy, x + w, y)),
+				Math.min(transformX(poseCopy, x, y + h), transformX(poseCopy, x + w, y + h)));
+		float bx1 = Math.max(Math.max(transformX(poseCopy, x, y), transformX(poseCopy, x + w, y)),
+				Math.max(transformX(poseCopy, x, y + h), transformX(poseCopy, x + w, y + h)));
+		float by0 = Math.min(Math.min(transformY(poseCopy, x, y), transformY(poseCopy, x + w, y)),
+				Math.min(transformY(poseCopy, x, y + h), transformY(poseCopy, x + w, y + h)));
+		float by1 = Math.max(Math.max(transformY(poseCopy, x, y), transformY(poseCopy, x + w, y)),
+				Math.max(transformY(poseCopy, x, y + h), transformY(poseCopy, x + w, y + h)));
+		ScreenRectangle bounds = new ScreenRectangle(
+				(int) Math.floor(bx0), (int) Math.floor(by0),
+				Math.max(1, (int) Math.ceil(bx1 - bx0)), Math.max(1, (int) Math.ceil(by1 - by0)));
 		TextureSetup tex = TextureSetup.singleTexture(
 				view,
 				RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR)
@@ -134,10 +152,10 @@ public final class MusicGlassRenderer implements AutoCloseable {
 		g.guiRenderState.submitGuiElement(new GuiElementRenderState() {
 			@Override
 			public void buildVertices(VertexConsumer vc) {
-				vc.addVertexWith2DPose(scratchPose, fx, fy).setColor(tint).setUv(0.0f, 0.0f).setUv2(u2, v2);
-				vc.addVertexWith2DPose(scratchPose, fx, fy + fh).setColor(tint).setUv(0.0f, 1.0f).setUv2(u2, v2);
-				vc.addVertexWith2DPose(scratchPose, fx + fw, fy + fh).setColor(tint).setUv(1.0f, 1.0f).setUv2(u2, v2);
-				vc.addVertexWith2DPose(scratchPose, fx + fw, fy).setColor(tint).setUv(1.0f, 0.0f).setUv2(u2, v2);
+				vc.addVertexWith2DPose(poseCopy, fx, fy).setColor(tint).setUv(0.0f, 0.0f).setUv2(u2, v2);
+				vc.addVertexWith2DPose(poseCopy, fx, fy + fh).setColor(tint).setUv(0.0f, 1.0f).setUv2(u2, v2);
+				vc.addVertexWith2DPose(poseCopy, fx + fw, fy + fh).setColor(tint).setUv(1.0f, 1.0f).setUv2(u2, v2);
+				vc.addVertexWith2DPose(poseCopy, fx + fw, fy).setColor(tint).setUv(1.0f, 0.0f).setUv2(u2, v2);
 			}
 
 			@Override
@@ -247,7 +265,7 @@ public final class MusicGlassRenderer implements AutoCloseable {
 	}
 
 	public void onResourceReload() {
-		shaderFallbackActive = false;
+		shaderFallbackUntilMs = 0L;
 		cachedArtView = null;
 		activeArtLocation = null;
 	}
@@ -283,7 +301,7 @@ public final class MusicGlassRenderer implements AutoCloseable {
 	private boolean shouldUseBlur(GlassConfig cfg) {
 		return cfg.enabled && cfg.blurRadius > 0.01f
 				&& !com.daffacandi.claritystream.client.music.core.MusicConfig.get().performanceMode
-				&& !shaderFallbackActive && !isIrisShaderPackActive();
+				&& !isFallbackActive() && !isIrisShaderPackActive();
 	}
 
 	private static boolean isIrisShaderPackActive() {
@@ -313,6 +331,14 @@ public final class MusicGlassRenderer implements AutoCloseable {
 			cachedArtView = tex.getTextureView();
 		}
 		return cachedArtView;
+	}
+
+	private static float transformX(Matrix3x2f m, float x, float y) {
+		return m.m00 * x + m.m10 * y + m.m20;
+	}
+
+	private static float transformY(Matrix3x2f m, float x, float y) {
+		return m.m01 * x + m.m11 * y + m.m21;
 	}
 
 	private static int applyAlpha(int argb, float alpha) {

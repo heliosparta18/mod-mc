@@ -72,6 +72,19 @@ public final class GlassRenderer {
 		device.createCommandEncoder().copyTextureToTexture(src, backdropTexture, 0, 0, 0, 0, 0, backdropW, backdropH);
 	}
 
+	public static void closeBackdrop() {
+		if (backdropView != null) {
+			backdropView.close();
+			backdropView = null;
+		}
+		if (backdropTexture != null) {
+			backdropTexture.close();
+			backdropTexture = null;
+		}
+		backdropW = -1;
+		backdropH = -1;
+	}
+
 	public static void applyBlur(GuiGraphics g, GlassConfig cfg) {
 		if (!cfg.enabled || cfg.blurRadius <= 0.01f) {
 			return;

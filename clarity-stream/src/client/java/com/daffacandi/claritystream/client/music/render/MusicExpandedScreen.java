@@ -99,6 +99,8 @@ public final class MusicExpandedScreen extends Screen {
 	private String onlineFilter = "all";
 	private boolean isSourceDropdownOpen = false;
 	private boolean searching = false;
+	private long liveSearchDueMs = 0L;
+	private String liveSearchPending = "";
 	private int searchSeq = 0;
 	private String searchStatus = "";
 	private String lastSearchQuery = "";
@@ -124,7 +126,14 @@ public final class MusicExpandedScreen extends Screen {
 		searchBox = new EditBox(font, initLeftX + 4, py + 28, searchBoxW, 12, Component.literal("Search"));
 		searchBox.setBordered(false);
 		searchBox.setMaxLength(100);
-		searchBox.setHint(Component.literal("Cari lagu..."));
+		searchBox.setHint(ClarityFont.text("Cari lagu..."));
+		searchBox.setResponder(q -> {
+			playlistScroll = 0;
+			if (activeTab == TabMode.ONLINE) {
+				liveSearchPending = q == null ? "" : q.trim();
+				liveSearchDueMs = liveSearchPending.length() < 3 ? 0L : (System.currentTimeMillis() + 550L);
+			}
+		});
 		searchBox.setVisible(activeTab == TabMode.ONLINE || (activeTab == TabMode.LOCAL && searchVisible));
 		addRenderableWidget(searchBox);
 
@@ -181,6 +190,11 @@ public final class MusicExpandedScreen extends Screen {
 	}
 
 	@Override
+	public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+		// Handled by MusicGlassRenderer.beginFrame to avoid Minecraft's once-per-frame blur crash
+	}
+
+	@Override
 	public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
 		MusicManager manager = MusicManager.get();
 		if (manager.hudState() == HudState.DISABLED) {
@@ -195,6 +209,12 @@ public final class MusicExpandedScreen extends Screen {
 		GlassConfig glassCfg = GlassConfig.get();
 		MusicGlassRenderer renderer = manager.renderer();
 		renderer.beginFrame(g, glassCfg);
+		if (activeTab == TabMode.ONLINE && liveSearchDueMs > 0L && System.currentTimeMillis() >= liveSearchDueMs) {
+			liveSearchDueMs = 0L;
+			if (!liveSearchPending.isBlank() && !liveSearchPending.equals(lastSearchQuery)) {
+				triggerSearch();
+			}
+		}
 
 		panelW = panelW(); leftW = leftW(panelW); rightW = rightW(panelW);
 		int px = (width - panelW) / 2;
@@ -231,16 +251,24 @@ public final class MusicExpandedScreen extends Screen {
 					? ClarityTheme.withAlpha((0xCC << 24) | (ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(1), 0.5f, themeCfg.gradientSpeed, true) & 0x00FFFFFF), openAnim)
 					: ClarityTheme.withAlpha(ClarityTheme.HAIRLINE, openAnim);
 		}
-		GlassRenderer.renderGlassPanelWithColor(g, px - 1, py - 1, panelW + 2, PANEL_H + 2,
+		// Main panel starts after detached left rail gap (12px separation)
+		int mainBoxX = px + railW + 2;
+		int mainBoxW = panelW - railW - 2;
+		GlassRenderer.renderGlassPanelWithColor(g, mainBoxX - 1, py - 1, mainBoxW + 2, PANEL_H + 2,
 				ClarityTheme.WINDOW_RADIUS + 1.0f, brdCol, 0.0f);
-		GlassRenderer.renderGlassPanelWithColor(g, px, py, panelW, PANEL_H,
+		GlassRenderer.renderGlassPanelWithColor(g, mainBoxX, py, mainBoxW, PANEL_H,
 				ClarityTheme.WINDOW_RADIUS, winBgCol, 0.40f * openAnim);
-		// Subtle 1px top specular glass rim (pure Liquid Glass, zero RGB)
-		g.fill(px + 14, py + 1, px + panelW - 14, py + 2, ClarityTheme.withAlpha(0x38FFFFFF, openAnim));
-		// Left Icon Rail (#80080A0F) + 1px hairline separator
-		GlassRenderer.renderGlassPanelWithColor(g, px, py, railW, PANEL_H,
-				ClarityTheme.WINDOW_RADIUS, ClarityTheme.withAlpha(ClarityTheme.RAIL_BG, openAnim), 0.0f);
-		g.fill(px + railW, py + 8, px + railW + 1, py + PANEL_H - 8, ClarityTheme.withAlpha(ClarityTheme.HAIRLINE_SOFT, openAnim));
+		// Subtle 1px top specular glass rim on main panel
+		g.fill(mainBoxX + 14, py + 1, mainBoxX + mainBoxW - 14, py + 2, ClarityTheme.withAlpha(0x38FFFFFF, openAnim));
+
+		// Detached Left Icon Rail Capsule (separate rounded pill outside main panel)
+		int railCapX = px - 8;
+		int railCapW = railW - 2;
+		float railCapR = railCapW * 0.5f;
+		GlassRenderer.renderGlassPanelWithColor(g, railCapX - 1, py - 1, railCapW + 2, PANEL_H + 2,
+				railCapR + 1.0f, brdCol, 0.0f);
+		GlassRenderer.renderGlassPanelWithColor(g, railCapX, py, railCapW, PANEL_H,
+				railCapR, ClarityTheme.withAlpha(ClarityTheme.RAIL_BG, openAnim), 0.30f * openAnim);
 
 		TrackState state = manager.currentState();
 		float[] rawWaves = manager.waveLevels();
@@ -269,7 +297,7 @@ public final class MusicExpandedScreen extends Screen {
 			GradientRenderer.drawGradientText(g, font, sectionLabel, leftX + 2, py + 9, activeGrad,
 					MusicConfig.get().gradientSpeed, openAnim, false);
 		} else {
-			g.drawString(font, sectionLabel, leftX + 2, py + 9, titleColor, false);
+			g.drawString(font, ClarityFont.text(sectionLabel), leftX + 2, py + 9, titleColor, false);
 		}
 		if (activeTab != TabMode.SETTINGS) {
 			boolean isBuff = (manager.provider() instanceof HybridMusicProvider hBuf) && hBuf.isBuffering();
@@ -281,11 +309,11 @@ public final class MusicExpandedScreen extends Screen {
 		int closeBtnX = px + panelW - 22;
 		int hr = java.time.LocalTime.now().getHour();
 		String greeting = hr < 12 ? "Good Morning" : (hr < 18 ? "Good Afternoon" : "Good Evening");
-		g.drawString(font, greeting, closeBtnX - font.width(greeting) - 8, py + 9, ClarityTheme.withAlpha(subColor, 0.85f * openAnim), false);
+		g.drawString(font, ClarityFont.text(greeting), closeBtnX - font.width(greeting) - 8, py + 9, ClarityTheme.withAlpha(subColor, 0.85f * openAnim), false);
 		boolean closeHov = inside(mouseX, mouseY, closeBtnX, py + 6, 16, 14);
 		GlassRenderer.renderGlassPanelWithColor(g, closeBtnX, py + 6, 16, 14, 5.0f,
 				ClarityTheme.withAlpha(closeHov ? ClarityTheme.DANGER : ClarityTheme.CARD_SURFACE, openAnim), 0.0f);
-		g.drawString(font, "×", closeBtnX + 5, py + 9, closeHov ? 0xFFFFFFFF : subColor, false);
+		g.drawString(font, ClarityFont.text("×"), closeBtnX + 5, py + 9, closeHov ? 0xFFFFFFFF : subColor, false);
 
 		// 2. Left Icon Rail with dynamic spacing (ALL 8 icons fit inside rail) & sliding cyan pill
 		TabMode[] railModes = { TabMode.ONLINE, TabMode.LOCAL, TabMode.PLAYLIST, TabMode.AUDIO_EQ, TabMode.STYLE, TabMode.LIVE_CHAT, TabMode.SOCIABUZZ, TabMode.SETTINGS };
@@ -297,7 +325,7 @@ public final class MusicExpandedScreen extends Screen {
 			railY[ri] = py + 12 + ri * railSpacing;
 		}
 		railY[7] = py + PANEL_H - 28; // Settings pinned cleanly at bottom
-		g.fill(px + 10, railY[7] - 5, px + railW - 10, railY[7] - 4, ClarityTheme.withAlpha(ClarityTheme.HAIRLINE_SOFT, openAnim));
+		g.fill(railCapX + 8, railY[7] - 5, railCapX + railCapW - 8, railY[7] - 4, ClarityTheme.withAlpha(ClarityTheme.HAIRLINE_SOFT, openAnim));
 
 		int activeRailIdx = 0;
 		for (int ri = 0; ri < railModes.length; ri++) {
@@ -314,22 +342,25 @@ public final class MusicExpandedScreen extends Screen {
 				? ClarityGradientTheme.sample(ClarityGradientTheme.forTarget(5), 0.5f, themeCfg.gradientSpeed, true)
 				: ClarityTheme.ACCENT;
 		int railAccentSoft = (0x33 << 24) | (railAccent & 0x00FFFFFF);
-		g.fill(px + 2, Math.round(rySpring) + 2, px + 5, Math.round(rySpring) + 18, ClarityTheme.withAlpha(railAccent, openAnim));
-		GlassRenderer.renderGlassPanelWithColor(g, px + 8, Math.round(rySpring), 26, 20, 7.0f,
+		int railPillSize = 24;
+		int railPillX = railCapX + (railCapW - railPillSize) / 2;
+		GlassRenderer.renderGlassPanelWithColor(g, railPillX, Math.round(rySpring) - 2, railPillSize, railPillSize, railPillSize * 0.5f,
 				ClarityTheme.withAlpha(railAccentSoft, openAnim), 0.1f * openAnim);
 
 		int currentHoverIdx = -1;
-		boolean cursorInRail = mouseX >= px && mouseX <= px + railW && mouseY >= py && mouseY <= py + PANEL_H;
+		boolean cursorInRail = mouseX >= railCapX && mouseX <= railCapX + railCapW && mouseY >= py && mouseY <= py + PANEL_H;
 		for (int ri = 0; ri < railModes.length; ri++) {
 			boolean sel = activeTab == railModes[ri];
-			boolean hov = cursorInRail && inside(mouseX, mouseY, px + 6, railY[ri], 30, 20);
+			boolean hov = cursorInRail && inside(mouseX, mouseY, railCapX + 4, railY[ri] - 2, railCapW - 8, railPillSize);
 			if (!sel && hov) {
-				GlassRenderer.renderGlassPanelWithColor(g, px + 8, railY[ri], 26, 20, 7.0f,
+				GlassRenderer.renderGlassPanelWithColor(g, railPillX, railY[ri] - 2, railPillSize, railPillSize, railPillSize * 0.5f,
 						ClarityTheme.withAlpha(ClarityTheme.CARD_HOVER, openAnim), 0.0f);
 			}
-			int iw = font.width(railIcons[ri]);
-			g.drawString(font, railIcons[ri], px + 8 + (26 - iw) / 2, railY[ri] + 6,
-					sel ? ClarityTheme.ACCENT : (hov ? ClarityTheme.TEXT_PRIMARY : ClarityTheme.TEXT_SECONDARY), false);
+			int navIconSize = 13;
+			int navCol = sel ? ClarityTheme.ACCENT : (hov ? ClarityTheme.TEXT_PRIMARY : ClarityTheme.TEXT_SECONDARY);
+			ClarityFont.drawIcon(g, ClarityFont.NAV_ICONS[ri],
+					railCapX + (railCapW - navIconSize) / 2, railY[ri] + (railPillSize - navIconSize) / 2 - 2,
+					navIconSize, navCol);
 			if (hov) {
 				currentHoverIdx = ri;
 			}
@@ -387,7 +418,7 @@ public final class MusicExpandedScreen extends Screen {
 				if (hasQuery) {
 					int clearX = leftX + boxW - 12;
 					boolean hovClear = inside(mouseX, mouseY, clearX, bodyY + 1, 10, 14);
-					g.drawString(font, "×", clearX + 2, bodyY + 4, hovClear ? 0xFFFFFFFF : subColor, false);
+					g.drawString(font, ClarityFont.text("×"), clearX + 2, bodyY + 4, hovClear ? 0xFFFFFFFF : subColor, false);
 				}
 				int dropX = leftX + boxW + 3;
 				String dropLabel = switch (onlineFilter) {
@@ -423,11 +454,11 @@ public final class MusicExpandedScreen extends Screen {
 			} else {
 				if (searchBox != null) searchBox.setVisible(false);
 				super.render(g, mouseX, mouseY, partialTick);
-				g.drawString(font, "ANTREAN LOKAL", leftX + 2, bodyY + 4, subColor, false);
+				g.drawString(font, ClarityFont.text("ANTREAN LOKAL"), leftX + 2, bodyY + 4, subColor, false);
 				boolean hoverSearch = inside(mouseX, mouseY, leftX + leftW - 18, bodyY, 18, 16);
 				GlassRenderer.renderGlassPanelWithColor(g, leftX + leftW - 18, bodyY, 18, 16, 9.0f,
 						hoverSearch ? 0x55FFFFFF : 0x30FFFFFF, 0.35f * openAnim);
-				g.drawString(font, "Q", leftX + leftW - 12, bodyY + 4, titleColor, false);
+				g.drawString(font, ClarityFont.text("Q"), leftX + leftW - 12, bodyY + 4, titleColor, false);
 			}
 
 			if (onlineResults.isEmpty() && !searching && manager.provider() instanceof HybridMusicProvider hybrid) {
@@ -452,6 +483,7 @@ public final class MusicExpandedScreen extends Screen {
 			int listH = Math.max(ROW_H, (py + PANEL_H - 68) - listY);
 			int visibleRows = Math.max(1, listH / ROW_H);
 			g.enableScissor(leftX, listY, leftX + leftW, listY + listH);
+			try {
 			if (activeTab == TabMode.ONLINE) {
 				List<OnlineMusicProvider.SearchResult> shown = filteredOnlineResults();
 				if (shown.isEmpty()) {
@@ -463,7 +495,7 @@ public final class MusicExpandedScreen extends Screen {
 							? (pInfo.error() != null && !pInfo.error().isBlank() ? pInfo.error() : "Error")
 							: null;
 					if (isLoading) {
-						g.drawString(font, trimText("Mencari di " + srcName + "...", leftW - 8), leftX + 2, listY + 12, subColor, false);
+						g.drawString(font, ClarityFont.text(trimText("Mencari di " + srcName + "...", leftW - 8)), leftX + 2, listY + 12, subColor, false);
 					} else if (pErr != null) {
 						var errLines = font.split(Component.literal(srcName + " gagal (" + pErr + ")"), Math.max(60, leftW - 8));
 						int maxErrL = Math.min(2, errLines.size());
@@ -479,7 +511,7 @@ public final class MusicExpandedScreen extends Screen {
 								inside(mouseX, mouseY, retryBtnX, retryBtnY, retryBtnW, retryBtnH), openAnim);
 					} else {
 						String emptyMsg = lastSearchQuery.isBlank()
-								? "Ketik judul lagu lalu tekan Enter"
+								? "Ketik judul lagu untuk mencari..."
 								: "Tidak ada hasil di " + srcName + " untuk '" + lastSearchQuery + "'";
 						var emptyLines = font.split(Component.literal(emptyMsg), Math.max(60, leftW - 8));
 						for (int li = 0; li < Math.min(2, emptyLines.size()); li++) {
@@ -503,9 +535,9 @@ public final class MusicExpandedScreen extends Screen {
 						int badgeW = 18;
 						GlassRenderer.renderGlassPanelWithColor(g, leftX + 24, rowY + 11, badgeW, 9, 3.0f,
 								withAlpha(r.badgeColor(), 0.85f * openAnim), 0.0f);
-						g.drawString(font, r.badgeCode(), leftX + 26, rowY + 12, 0xFFFFFFFF, false);
-						g.drawString(font, trimText((active ? "▶ " : "") + r.title(), leftW - 56), leftX + 25, rowY + 2, titleColor, false);
-						g.drawString(font, trimText(r.artist(), leftW - 76), leftX + 45, rowY + 12, subColor, false);
+						g.drawString(font, ClarityFont.text(r.badgeCode()), leftX + 26, rowY + 12, 0xFFFFFFFF, false);
+						g.drawString(font, ClarityFont.text(trimText((active ? "▶ " : "") + r.title(), leftW - 56)), leftX + 25, rowY + 2, titleColor, false);
+						g.drawString(font, ClarityFont.text(trimText(r.artist(), leftW - 76)), leftX + 45, rowY + 12, subColor, false);
 
 						// Right-side row actions: + (add to queue) and ♥ (favorite toggle)
 						int plusX = leftX + leftW - 26;
@@ -513,9 +545,9 @@ public final class MusicExpandedScreen extends Screen {
 						boolean hovPlus = !isSourceDropdownOpen && inside(mouseX, mouseY, plusX, rowY + 2, 11, 18);
 						boolean hovHeart = !isSourceDropdownOpen && inside(mouseX, mouseY, heartX, rowY + 2, 12, 18);
 						boolean isFav = MusicConfig.get().isFavorite(r.id());
-						g.drawString(font, "+", plusX + 2, rowY + 6, hovPlus ? 0xFFFFFFFF : subColor, false);
-						g.drawString(font, "♥", heartX + 1, rowY + 6,
-								isFav ? 0xFFFF4D6D : (hovHeart ? 0xFFFF99AC : 0x77FFFFFF), false);
+						ClarityFont.drawIcon(g, ClarityFont.ICON_PLUS, plusX + 1, rowY + 6, 9, hovPlus ? 0xFFFFFFFF : subColor);
+						ClarityFont.drawIcon(g, ClarityFont.ICON_HEART, heartX, rowY + 6, 9,
+								isFav ? 0xFFFF4D6D : (hovHeart ? 0xFFFF99AC : 0x77FFFFFF));
 					}
 				}
 			} else {
@@ -526,8 +558,8 @@ public final class MusicExpandedScreen extends Screen {
 						? hybrid.localTrackIndex()
 						: state.trackIndex();
 				if (playlist.isEmpty()) {
-					g.drawString(font, "Antrean kosong", leftX + 2, listY + 14, titleColor, false);
-					g.drawString(font, "Tambahkan .ogg/.wav ke clarity-music", leftX + 2, listY + 26, subColor, false);
+					g.drawString(font, ClarityFont.text("Antrean kosong"), leftX + 2, listY + 14, titleColor, false);
+					g.drawString(font, ClarityFont.text("Tambahkan .ogg/.wav ke clarity-music"), leftX + 2, listY + 26, subColor, false);
 				} else {
 					HybridMusicProvider hybrid = (manager.provider() instanceof HybridMusicProvider h) ? h : null;
 					for (int i = 0; i < visibleRows; i++) {
@@ -543,12 +575,14 @@ public final class MusicExpandedScreen extends Screen {
 						Identifier localThumb = hybrid != null ? hybrid.localThumbnail(item.trackId()) : null;
 						Identifier thumbToDraw = localThumb != null ? localThumb : (active ? state.albumArtTexture() : null);
 						renderer.renderAlbumArt(g, thumbToDraw, leftX + 3, rowY + 2, 18, 4.0f, openAnim);
-						g.drawString(font, trimText((active ? "▶ " : "") + item.title(), leftW - 28), leftX + 25, rowY + 2, titleColor, false);
-						g.drawString(font, trimText(item.artist(), leftW - 28), leftX + 25, rowY + 12, subColor, false);
+						g.drawString(font, ClarityFont.text(trimText((active ? "▶ " : "") + item.title(), leftW - 28)), leftX + 25, rowY + 2, titleColor, false);
+						g.drawString(font, ClarityFont.text(trimText(item.artist(), leftW - 28)), leftX + 25, rowY + 12, subColor, false);
 					}
 				}
 			}
-			g.disableScissor();
+			} finally {
+				g.disableScissor();
+			}
 		}
 
 		// Bottom-Left Wave + Quick Pill Controls Card (HIDDEN in Settings for +52px vertical room)
@@ -602,11 +636,18 @@ public final class MusicExpandedScreen extends Screen {
 		int coverSize = Math.max(56, Math.min(110, Math.min(rightW - 16, rightH - 64)));
 		int coverX = rightX + (rightW - coverSize) / 2;
 		int coverY = bodyY + 8;
-		renderer.renderAlbumArt(g, state.albumArtTexture(), coverX, coverY, coverSize, 10.0f, openAnim);
+		Identifier rightCover = state.albumArtTexture();
+		if (rightCover == null && manager.provider() instanceof HybridMusicProvider hRight) {
+			String tid = state.trackId();
+			if (tid != null && tid.startsWith("yt:")) {
+				rightCover = hRight.onlineThumbnail(tid.substring(3));
+			}
+		}
+		renderer.renderAlbumArt(g, rightCover, coverX, coverY, coverSize, 10.0f, openAnim);
 
 		int metaY = coverY + coverSize + 7;
-		g.drawString(font, trimText(state.title(), rightW - 36), rightX + 10, metaY, titleColor, false);
-		g.drawString(font, trimText(state.artist(), rightW - 18), rightX + 10, metaY + 10, subColor, false);
+		g.drawString(font, ClarityFont.text(trimText(state.title(), rightW - 36)), rightX + 10, metaY, titleColor, false);
+		g.drawString(font, ClarityFont.text(trimText(state.artist(), rightW - 18)), rightX + 10, metaY + 10, subColor, false);
 		// Mini 4-bar equalizer icon on the right of title
 		for (int b = 0; b < 4; b++) {
 			int bh = Math.max(2, Math.round(8 * smoothedWaves[b]));
@@ -624,8 +665,8 @@ public final class MusicExpandedScreen extends Screen {
 		String remaining = state.durationMs() > 0L
 				? "-" + formatTime(Math.max(0L, state.durationMs() - state.positionMs()))
 				: "0:00";
-		g.drawString(font, elapsed, seekX, seekY + 5, subColor, false);
-		g.drawString(font, remaining, seekX + seekW - font.width(remaining), seekY + 5, subColor, false);
+		g.drawString(font, ClarityFont.text(elapsed), seekX, seekY + 5, subColor, false);
+		g.drawString(font, ClarityFont.text(remaining), seekX + seekW - font.width(remaining), seekY + 5, subColor, false);
 
 		// Transport Controls: |<  (Play/Pause)  >|
 		int ctrlY = bodyY + rightH - 24;
@@ -637,13 +678,20 @@ public final class MusicExpandedScreen extends Screen {
 		GlassRenderer.renderGlassPanelWithColor(g, playX, ctrlY, playSize, playSize, playSize * 0.5f,
 				playHover ? 0xFFFFFFFF : 0xEAFFFFFF, 0.5f * openAnim);
 		boolean isBuffering = (manager.provider() instanceof HybridMusicProvider hybrid) && hybrid.isBuffering();
-		String playGlyph = isBuffering ? ".." : (state.playing() ? "||" : "▶");
-		g.drawString(font, playGlyph, playX + (playSize - font.width(playGlyph)) / 2, ctrlY + 6, 0xFF141820, false);
+		if (isBuffering) {
+			g.drawString(font, ClarityFont.text(".."), playX + (playSize - ClarityFont.width(font, "..")) / 2, ctrlY + 6, 0xFF141820, false);
+		} else {
+			int pIconSz = 10;
+			ClarityFont.drawIcon(g, state.playing() ? ClarityFont.ICON_PAUSE : ClarityFont.ICON_PLAY,
+					playX + (playSize - pIconSz) / 2, ctrlY + (playSize - pIconSz) / 2, pIconSz, 0xFF141820);
+		}
 
 		int prevX = playX - 24;
 		int nextX = playX + playSize + 8;
-		g.drawString(font, "|<", prevX, ctrlY + 6, inside(mouseX, mouseY, prevX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor, false);
-		g.drawString(font, ">|", nextX, ctrlY + 6, inside(mouseX, mouseY, nextX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor, false);
+		int prevCol = inside(mouseX, mouseY, prevX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor;
+		int nextCol = inside(mouseX, mouseY, nextX - 4, ctrlY, 20, 20) ? 0xFFFFFFFF : titleColor;
+		ClarityFont.drawIcon(g, ClarityFont.ICON_SKIP_BACK, prevX - 1, ctrlY + 5, 10, prevCol);
+		ClarityFont.drawIcon(g, ClarityFont.ICON_SKIP_FORWARD, nextX - 1, ctrlY + 5, 10, nextCol);
 		}
 
 		// Floating Bottom 44-Bar Waveform Player Dock (below Main Window, hidden in Settings)
@@ -657,8 +705,11 @@ public final class MusicExpandedScreen extends Screen {
 		}
 		// Render cursor-origin liquid click ripples clipped inside the main panel
 		g.enableScissor(px, py, px + panelW, py + PANEL_H);
+		try {
 		anim.renderRipples(g, openAnim);
-		g.disableScissor();
+		} finally {
+			g.disableScissor();
+		}
 		// Render floating opaque dark-glass tooltip ABSOLUTELY LAST (anti-bleed-through)
 		if (hoveredRailTip != null && !isSourceDropdownOpen) {
 			int tw = font.width(hoveredRailTip) + 14;
@@ -668,13 +719,13 @@ public final class MusicExpandedScreen extends Screen {
 			g.fill(tx + 1, ty + 2, tx + tw + 2, ty + 16, 0x99000000);
 			g.fill(tx - 1, ty - 1, tx + tw + 1, ty + 15, 0x66FFFFFF);
 			g.fill(tx, ty, tx + tw, ty + 14, 0xF60B0F17);
-			g.drawString(font, hoveredRailTip, tx + 7, ty + 3, 0xFFFFFFFF, false);
+			g.drawString(font, ClarityFont.text(hoveredRailTip), tx + 7, ty + 3, 0xFFFFFFFF, false);
 		}
 	}
 
 	private void renderEqLeftPanel(GuiGraphics g, MusicGlassRenderer renderer, int x, int y, int titleCol, int subCol) {
 		MusicConfig cfg = MusicConfig.get();
-		g.drawString(font, "EQUALIZER FREKUENSI & PREAMP", x + 2, y + 1, subCol, false);
+		g.drawString(font, ClarityFont.text("EQUALIZER FREKUENSI & PREAMP"), x + 2, y + 1, subCol, false);
 		drawLabeledSlider(g, renderer, x, y + 14, leftW, "Bass (30-250Hz)", formatDb(cfg.eqBassDb), (cfg.eqBassDb + 12.0f) / 24.0f, titleCol, subCol);
 		drawLabeledSlider(g, renderer, x, y + 36, leftW, "Mid (500-2kHz)", formatDb(cfg.eqMidDb), (cfg.eqMidDb + 12.0f) / 24.0f, titleCol, subCol);
 		drawLabeledSlider(g, renderer, x, y + 58, leftW, "Treble (4kHz+)", formatDb(cfg.eqTrebleDb), (cfg.eqTrebleDb + 12.0f) / 24.0f, titleCol, subCol);
@@ -687,7 +738,7 @@ public final class MusicExpandedScreen extends Screen {
 		MusicConfig cfg = MusicConfig.get();
 		int innerW = rightW - 20;
 		int ix = x + 10;
-		g.drawString(font, "EFEK & TAMBAHAN", ix, y + 10, subCol, false);
+		g.drawString(font, ClarityFont.text("EFEK & TAMBAHAN"), ix, y + 10, subCol, false);
 		drawLabeledSlider(g, renderer, ix, y + 28, innerW, "Virtualizer 3D", Math.round(cfg.virtualizer * 100) + "%", cfg.virtualizer, titleCol, subCol);
 		drawLabeledSlider(g, renderer, ix, y + 56, innerW, "Reverb / Echo", Math.round(cfg.reverb * 100) + "%", cfg.reverb, titleCol, subCol);
 
@@ -705,10 +756,10 @@ public final class MusicExpandedScreen extends Screen {
 		String fontMode = cfg.lyricFont != null ? cfg.lyricFont : "Default";
 		MusicConfig.ShadowMode shadow = cfg.lyricShadow != null ? cfg.lyricShadow : MusicConfig.ShadowMode.SOFT;
 
-		g.drawString(font, "LYRIC STYLE & SYNC", x + 2, y + 1, subCol, false);
+		g.drawString(font, ClarityFont.text("LYRIC STYLE & SYNC"), x + 2, y + 1, subCol, false);
 
 		// Font Arrow Selector (< Font Name >)
-		g.drawString(font, "Font", x + 2, y + 18, titleCol, false);
+		g.drawString(font, ClarityFont.text("Font"), x + 2, y + 18, titleCol, false);
 		int arrowW = 16;
 		int centerW = Math.max(40, leftW - 88);
 		int leftArrX = x + 50;
@@ -722,26 +773,26 @@ public final class MusicExpandedScreen extends Screen {
 				inside(mx, my, rightArrX, y + 15, arrowW, 15), openAnim);
 
 		// Shadow & Text Effect cycle (Off / Soft / Strong / Outline / Neon)
-		g.drawString(font, "Efek", x + 2, y + 40, titleCol, false);
+		g.drawString(font, ClarityFont.text("Efek"), x + 2, y + 40, titleCol, false);
 		renderPillTab(g, x + 50, y + 37, Math.max(40, leftW - 52), 15, "Mode: " + shadow.name(), true,
 				inside(mx, my, x + 50, y + 37, Math.max(40, leftW - 52), 15), openAnim);
 
 		// All caps + Pill Opacity
-		g.drawString(font, "Caps", x + 2, y + 62, titleCol, false);
+		g.drawString(font, ClarityFont.text("Caps"), x + 2, y + 62, titleCol, false);
 		renderPillTab(g, x + 50, y + 59, 54, 15, cfg.lyricAllCaps ? "ON" : "OFF", cfg.lyricAllCaps,
 				inside(mx, my, x + 50, y + 59, 54, 15), openAnim);
 		renderPillTab(g, x + 108, y + 59, Math.max(40, leftW - 110), 15, "Pill: " + Math.round(cfg.lyricBgOpacity * 100) + "%", true,
 				inside(mx, my, x + 108, y + 59, Math.max(40, leftW - 110), 15), openAnim);
 
 		// Lyric Sync Offset (-100ms / +100ms)
-		g.drawString(font, "Sync", x + 2, y + 84, titleCol, false);
+		g.drawString(font, ClarityFont.text("Sync"), x + 2, y + 84, titleCol, false);
 		renderPillTab(g, x + 50, y + 81, 36, 15, "-100", false, inside(mx, my, x + 50, y + 81, 36, 15), openAnim);
 		String offStr = (cfg.lyricOffsetMs >= 0 ? "+" : "") + cfg.lyricOffsetMs + "ms";
-		g.drawString(font, offStr, x + 90, y + 84, subCol, false);
+		g.drawString(font, ClarityFont.text(offStr), x + 90, y + 84, subCol, false);
 		renderPillTab(g, x + leftW - 38, y + 81, 36, 15, "+100", false, inside(mx, my, x + leftW - 38, y + 81, 36, 15), openAnim);
 
 		// Dynamic Island Anchor & Y-Offset (anti-overlap with WTHIT/Jade)
-		g.drawString(font, "HUD", x + 2, y + 106, titleCol, false);
+		g.drawString(font, ClarityFont.text("HUD"), x + 2, y + 106, titleCol, false);
 		MusicConfig.LyricAnchor anch = cfg.lyricAnchor != null ? cfg.lyricAnchor : MusicConfig.LyricAnchor.TOP_CENTER;
 		String anchStr = switch (anch) {
 			case TOP_CENTER -> "Center";
@@ -750,7 +801,7 @@ public final class MusicExpandedScreen extends Screen {
 		};
 		renderPillTab(g, x + 50, y + 103, 52, 15, anchStr, true, inside(mx, my, x + 50, y + 103, 52, 15), openAnim);
 		renderPillTab(g, x + 106, y + 103, 22, 15, "-Y", false, inside(mx, my, x + 106, y + 103, 22, 15), openAnim);
-		g.drawString(font, cfg.lyricOffsetY + "px", x + 131, y + 106, subCol, false);
+		g.drawString(font, ClarityFont.text(cfg.lyricOffsetY + "px"), x + 131, y + 106, subCol, false);
 		renderPillTab(g, x + leftW - 24, y + 103, 22, 15, "+Y", false, inside(mx, my, x + leftW - 24, y + 103, 22, 15), openAnim);
 	}
 
@@ -761,8 +812,8 @@ public final class MusicExpandedScreen extends Screen {
 		}
 		int ix = x + 10;
 		int innerW = Math.max(80, rightW - 20);
-		g.drawString(font, "LOOK", ix, y + 10, subCol, false);
-		g.drawString(font, "Letter color (16)", ix, y + 24, titleCol, false);
+		g.drawString(font, ClarityFont.text("LOOK"), ix, y + 10, subCol, false);
+		g.drawString(font, ClarityFont.text("Letter color (16)"), ix, y + 24, titleCol, false);
 
 		// 2 rows of 8 circular color dots
 		int stepX = Math.max(12, innerW / 8);
@@ -783,12 +834,12 @@ public final class MusicExpandedScreen extends Screen {
 			int drawCol = isRgb ? hsvToRgb((System.currentTimeMillis() % 3000L) / 3000.0f, 0.85f, 1.0f) : color;
 			GlassRenderer.renderGlassPanelWithColor(g, dx, dy, dotSize, dotSize, dotSize * 0.5f, withAlpha(drawCol, openAnim), 0.35f * openAnim);
 			if (isRgb) {
-				g.drawString(font, "R", dx + 3, dy + 2, 0xFF141820, false);
+				g.drawString(font, ClarityFont.text("R"), dx + 3, dy + 2, 0xFF141820, false);
 			}
 		}
 
 		// Glow with the beat toggle
-		g.drawString(font, "Glow with the beat", ix, y + 92, titleCol, false);
+		g.drawString(font, ClarityFont.text("Glow with the beat"), ix, y + 92, titleCol, false);
 		renderPillTab(g, ix, y + 106, innerW, 18, cfg.lyricGlowBeat ? "Glow Beat: ON" : "Glow Beat: OFF",
 				cfg.lyricGlowBeat, inside(mx, my, ix, y + 106, innerW, 18), openAnim);
 	}
@@ -814,7 +865,7 @@ public final class MusicExpandedScreen extends Screen {
 	private void renderLiveChatLeftPanel(GuiGraphics g, int x, int y, int mx, int my, int titleCol, int subCol) {
 		MusicConfig cfg = MusicConfig.get();
 		LiveChatManager chat = LiveChatManager.get();
-		g.drawString(font, "STREAM LIVE CHAT & PERF", x + 2, y + 1, subCol, false);
+		g.drawString(font, ClarityFont.text("STREAM LIVE CHAT & PERF"), x + 2, y + 1, subCol, false);
 
 		int thirdW = (leftW - 8) / 3;
 		renderPillTab(g, x, y + 14, thirdW, 16, "Twitch", cfg.chatPlatform == MusicConfig.ChatPlatform.TWITCH,
@@ -836,30 +887,33 @@ public final class MusicExpandedScreen extends Screen {
 		renderPillTab(g, x + halfW + 6, y + 84, halfW, 17, hideLabel, cfg.autoHideDisconnectedChat,
 				inside(mx, my, x + halfW + 6, y + 84, halfW, 17), openAnim);
 
-		g.drawString(font, trimText("Status: " + chat.status(), leftW - 4), x + 2, y + 108, subCol, false);
+		g.drawString(font, ClarityFont.text(trimText("Status: " + chat.status(), leftW - 4)), x + 2, y + 108, subCol, false);
 	}
 
 	private void renderLiveChatRightPanel(GuiGraphics g, int x, int y, int titleCol, int subCol) {
 		int ix = x + 10;
 		int innerW = rightW - 20;
-		g.drawString(font, "LIVE CHAT PREVIEW", ix, y + 10, subCol, false);
+		g.drawString(font, ClarityFont.text("LIVE CHAT PREVIEW"), ix, y + 10, subCol, false);
 		List<LiveChatManager.ChatEntry> msgs = LiveChatManager.get().messages();
 		if (msgs.isEmpty()) {
-			g.drawString(font, "Belum ada pesan.", ix, y + 30, titleCol, false);
-			g.drawString(font, "Isi channel Twitch", ix, y + 44, subCol, false);
-			g.drawString(font, "atau YT Video ID,", ix, y + 56, subCol, false);
-			g.drawString(font, "lalu klik Connect.", ix, y + 68, subCol, false);
+			g.drawString(font, ClarityFont.text("Belum ada pesan."), ix, y + 30, titleCol, false);
+			g.drawString(font, ClarityFont.text("Isi channel Twitch"), ix, y + 44, subCol, false);
+			g.drawString(font, ClarityFont.text("atau YT Video ID,"), ix, y + 56, subCol, false);
+			g.drawString(font, ClarityFont.text("lalu klik Connect."), ix, y + 68, subCol, false);
 			return;
 		}
 		int count = Math.min(8, msgs.size());
 		int start = msgs.size() - count;
 		g.enableScissor(x, y + 22, x + rightW, y + 165);
+		try {
 		for (int i = 0; i < count; i++) {
 			LiveChatManager.ChatEntry e = msgs.get(start + i);
 			String line = e.author() + ": " + e.message();
-			g.drawString(font, trimText(line, innerW), ix, y + 26 + i * 16, titleCol, false);
+			g.drawString(font, ClarityFont.text(trimText(line, innerW)), ix, y + 26 + i * 16, titleCol, false);
 		}
-		g.disableScissor();
+		} finally {
+			g.disableScissor();
+		}
 	}
 
 	private void updateChatPlaceholder() {
@@ -876,9 +930,9 @@ public final class MusicExpandedScreen extends Screen {
 		SociaBuzzManager sb = SociaBuzzManager.get();
 		MusicConfig mCfg = MusicConfig.get();
 		int statusCol = sb.isListening() ? 0xFF4ADE80 : 0xFFF87171;
-		g.drawString(font, "SOCIABUZZ WEBHOOK", x + 2, y + 1, subCol, false);
+		g.drawString(font, ClarityFont.text("SOCIABUZZ WEBHOOK"), x + 2, y + 1, subCol, false);
 		String stLabel = sb.isListening() ? "● Running :21214" : "● Stopped";
-		g.drawString(font, stLabel, x + leftW - font.width(stLabel) - 2, y + 1, statusCol, false);
+		g.drawString(font, ClarityFont.text(stLabel), x + leftW - font.width(stLabel) - 2, y + 1, statusCol, false);
 
 		int halfW = (leftW - 4) / 2;
 		int thirdW = (leftW - 8) / 3;
@@ -935,32 +989,35 @@ public final class MusicExpandedScreen extends Screen {
 	private void renderSociaBuzzRightPanel(GuiGraphics g, int x, int y, int titleCol, int subCol) {
 		int ix = x + 10;
 		int innerW = rightW - 20;
-		g.drawString(font, "RIWAYAT DONASI", ix, y + 10, subCol, false);
+		g.drawString(font, ClarityFont.text("RIWAYAT DONASI"), ix, y + 10, subCol, false);
 		List<SociaBuzzManager.DonationAlert> list = SociaBuzzManager.get().history();
 		if (list.isEmpty()) {
-			g.drawString(font, "Belum ada donasi.", ix, y + 30, titleCol, false);
-			g.drawString(font, "Klik 'Test Alert +TTS'", ix, y + 44, subCol, false);
-			g.drawString(font, "untuk cek tampilan.", ix, y + 56, subCol, false);
+			g.drawString(font, ClarityFont.text("Belum ada donasi."), ix, y + 30, titleCol, false);
+			g.drawString(font, ClarityFont.text("Klik 'Test Alert +TTS'"), ix, y + 44, subCol, false);
+			g.drawString(font, ClarityFont.text("untuk cek tampilan."), ix, y + 56, subCol, false);
 			return;
 		}
 		int count = Math.min(8, list.size());
 		int start = list.size() - count;
 		g.enableScissor(x, y + 22, x + rightW, y + 178);
+		try {
 		for (int i = 0; i < count; i++) {
 			SociaBuzzManager.DonationAlert d = list.get(start + i);
 			int ry = y + 26 + i * 18;
 			boolean hasVideo = d.mediaUrl() != null && !d.mediaUrl().isBlank();
 			String line = (hasVideo ? "▶ " : "") + d.supporter() + " " + d.amountText();
-			g.drawString(font, trimText(line, innerW - 18), ix, ry + 2, titleCol, false);
-			g.drawString(font, "↻", ix + innerW - 11, ry + 2, ClarityTheme.ACCENT, false);
+			g.drawString(font, ClarityFont.text(trimText(line, innerW - 18)), ix, ry + 2, titleCol, false);
+			g.drawString(font, ClarityFont.text("↻"), ix + innerW - 11, ry + 2, ClarityTheme.ACCENT, false);
 		}
-		g.disableScissor();
+		} finally {
+			g.disableScissor();
+		}
 	}
 
 	private void drawLabeledSlider(GuiGraphics g, MusicGlassRenderer renderer, int x, int y, int w,
 								   String label, String valueText, float norm, int titleCol, int subCol) {
-		g.drawString(font, label, x + 2, y, titleCol, false);
-		g.drawString(font, valueText, x + w - font.width(valueText) - 2, y, subCol, false);
+		g.drawString(font, ClarityFont.text(label), x + 2, y, titleCol, false);
+		g.drawString(font, ClarityFont.text(valueText), x + w - font.width(valueText) - 2, y, subCol, false);
 		renderer.renderProgressBar(g, x + 2, y + 11, w - 4, 4, norm, openAnim);
 	}
 
@@ -994,7 +1051,7 @@ public final class MusicExpandedScreen extends Screen {
 		int textCol = withAlpha(active ? 0xFFFFFFFF : (hover ? 0xFFFFFFFF : 0xFFE2E8F0), alpha);
 		GlassRenderer.renderGlassPanelWithColor(g, x - 1, y - 1, w + 2, h + 2, h * 0.5f + 1.0f, border, 0.0f);
 		GlassRenderer.renderGlassPanelWithColor(g, x, y, w, h, h * 0.5f, bg, 0.15f * alpha);
-		g.drawString(font, label, x + (w - font.width(label)) / 2, y + 4, textCol, false);
+		g.drawString(font, ClarityFont.text(label), x + (w - font.width(label)) / 2, y + 4, textCol, false);
 	}
 
 	private void renderWhitePill(GuiGraphics g, int x, int y, int w, int h, String label, boolean hover, float alpha) {
@@ -1021,7 +1078,7 @@ public final class MusicExpandedScreen extends Screen {
 		GlassRenderer.renderGlassPanelWithColor(g, x - 1, y - 1, w + 2, h + 2, h * 0.5f + 1.0f, border, 0.0f);
 		GlassRenderer.renderGlassPanelWithColor(g, x, y, w, h, h * 0.5f, bg, 0.15f * alpha);
 		String trimmed = trimText(label, w - 6);
-		g.drawString(font, trimmed, x + (w - font.width(trimmed)) / 2, y + 3, textCol, false);
+		g.drawString(font, ClarityFont.text(trimmed), x + (w - font.width(trimmed)) / 2, y + 3, textCol, false);
 	}
 
 	private static void renderBubbleWave(GuiGraphics g, int x, int y, int w, int h, float[] levels, float alpha) {
@@ -1231,12 +1288,14 @@ public final class MusicExpandedScreen extends Screen {
 			return true;
 		}
 
-		// Left Icon Rail clicks (dynamic spacing matching render())
+		// Detached Left Icon Rail clicks (matching detached capsule)
+		int railCapXClick = px - 8;
+		int railCapWClick = ClarityTheme.RAIL_W - 2;
 		TabMode[] railModesClick = { TabMode.ONLINE, TabMode.LOCAL, TabMode.PLAYLIST, TabMode.AUDIO_EQ, TabMode.STYLE, TabMode.LIVE_CHAT, TabMode.SOCIABUZZ, TabMode.SETTINGS };
 		int railSpacingClick = Math.max(20, Math.min(25, (PANEL_H - 54) / 7));
 		for (int ri = 0; ri < railModesClick.length; ri++) {
 			int ry = ri < 7 ? (py + 12 + ri * railSpacingClick) : (py + PANEL_H - 28);
-			if (inside(mx, my, px + 6, ry, 30, 20)) {
+			if (inside(mx, my, railCapXClick + 2, ry - 2, railCapWClick - 4, 24)) {
 				activeTab = railModesClick[ri];
 				isSourceDropdownOpen = false;
 				playlistScroll = 0;
@@ -1676,9 +1735,11 @@ public final class MusicExpandedScreen extends Screen {
 					return true;
 				}
 				if (activeTab == TabMode.LOCAL && provider != null) {
-					if (provider instanceof HybridMusicProvider hybrid && idx < hybrid.localPlaylist().size()) {
-						hybrid.switchToLocalTrack(idx);
-						return true;
+					if (provider instanceof HybridMusicProvider hybrid) {
+						if (idx < hybrid.localPlaylist().size()) {
+							hybrid.switchToLocalTrack(idx);
+							return true;
+						}
 					} else if (idx < manager.currentState().playlist().size()) {
 						provider.selectTrack(idx);
 						return true;
@@ -1723,13 +1784,16 @@ public final class MusicExpandedScreen extends Screen {
 			return false;
 		}
 
-		// Right column Seek & Transport
+		// Right column Seek & Transport (exact same coordinates as render())
 		int rightX = px + panelW - rightW - 12;
 		int rightH = PANEL_H - 36;
+		int coverSizeClick = Math.max(56, Math.min(110, Math.min(rightW - 16, rightH - 64)));
+		int coverYClick = bodyY + 8;
+		int metaYClick = coverYClick + coverSizeClick + 7;
 		int seekX = rightX + 10;
-		int seekY = bodyY + 119;
+		int seekY = metaYClick + 23;
 		int seekW = rightW - 20;
-		if (inside(mx, my, seekX, seekY - 4, seekW, 11)) {
+		if (activeTab != TabMode.SETTINGS && inside(mx, my, seekX, seekY - 5, seekW, 13)) {
 			draggingSeek = true;
 			applySeekAt(mx, seekX, seekW, manager.currentState(), provider);
 			return true;
@@ -1756,6 +1820,8 @@ public final class MusicExpandedScreen extends Screen {
 
 		return false;
 	}
+
+	private static long lastEqSaveMs = 0L;
 
 	private static void applyEqDrag(int index, double mx, int barX, int barW) {
 		float ratio = (float) Math.max(0.0, Math.min(1.0, (mx - barX) / barW));
@@ -1955,6 +2021,7 @@ public final class MusicExpandedScreen extends Screen {
 		int visibleCats = 10;
 		int hovCatNow = -1;
 		g.enableScissor(x, y, x + navW, y + visibleCats * navRowH);
+		try {
 		for (int i = 0; i < visibleCats; i++) {
 			int ci = settingsCatScroll + i;
 			if (ci >= SETTINGS_CATEGORIES.length) break;
@@ -1974,10 +2041,12 @@ public final class MusicExpandedScreen extends Screen {
 				GlassRenderer.renderGlassPanelWithColor(g, x, ry, navW - 2, navRowH - 2, 5.0f,
 						ClarityTheme.withAlpha(ClarityTheme.CARD_HOVER, openAnim), 0.0f);
 			}
-			g.drawString(font, trimText(SETTINGS_CATEGORIES[ci], navW - 8), x + 6, ry + 3,
+			g.drawString(font, ClarityFont.text(trimText(SETTINGS_CATEGORIES[ci], navW - 8)), x + 6, ry + 3,
 					sel ? ClarityTheme.TEXT_PRIMARY : (hov ? titleCol : subCol), false);
 		}
-		g.disableScissor();
+		} finally {
+			g.disableScissor();
+		}
 		if (hovCatNow != lastHoveredSettingsCat) {
 			lastHoveredSettingsCat = hovCatNow;
 			if (hovCatNow >= 0) BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.HOVER);
@@ -1988,7 +2057,7 @@ public final class MusicExpandedScreen extends Screen {
 		int ow = Math.max(80, leftW - navW - 4);
 		int half = (ow - 4) / 2;
 		String header = SETTINGS_CATEGORIES[settingsCat].toUpperCase(java.util.Locale.ROOT);
-		g.drawString(font, trimText(header, ow), ox + 2, y + 1, ClarityTheme.ACCENT, false);
+		g.drawString(font, ClarityFont.text(trimText(header, ow)), ox + 2, y + 1, ClarityTheme.ACCENT, false);
 
 		switch (settingsCat) {
 			case 0 -> { // Tema & Gradasi (Per-Target 2-Color Wheel Binding)
@@ -2003,21 +2072,19 @@ public final class MusicExpandedScreen extends Screen {
 				renderWhitePill(g, ox, y + 96, ow, 16, "Teks Gradasi: " + (mCfg.gradientTextEnabled ? "ON" : "OFF"), inside(mx, my, ox, y + 96, ow, 16), openAnim);
 				renderWhitePill(g, ox, y + 116, ow, 16, "Preset: " + trimText(mCfg.gradientPreset, ow - 44), inside(mx, my, ox, y + 116, ow, 16), openAnim);
 				renderPillTab(g, ox, y + 136, ow, 16, "Acak 2-Warna", false, inside(mx, my, ox, y + 136, ow, 16), openAnim);
-				// Pure SOLID Liquid Glass Presets (RGB removed per user request)
+				// 5 Real Theme Presets (wired directly to ClarityThemeConfig.SOLID_PRESETS)
 				ClarityThemeConfig tc = ClarityThemeConfig.get();
 				int qW = (ow - 4) / 2;
-				renderPillTab(g, ox, y + 158, qW, 15, "Frost", "liquid_glass_default".equals(tc.activePresetId),
+				renderPillTab(g, ox, y + 158, qW, 15, "Frosted Blur", "frosted_blur".equals(tc.activePresetId),
 						inside(mx, my, ox, y + 158, qW, 15), openAnim);
-				renderPillTab(g, ox + qW + 4, y + 158, qW, 15, "Amethyst", "velvet_amethyst_glass".equals(tc.activePresetId),
+				renderPillTab(g, ox + qW + 4, y + 158, qW, 15, "Catppuccin", "catppuccin_mocha".equals(tc.activePresetId),
 						inside(mx, my, ox + qW + 4, y + 158, qW, 15), openAnim);
-				renderPillTab(g, ox, y + 176, qW, 15, "Obsidian", "ios_obsidian_notch".equals(tc.activePresetId),
+				renderPillTab(g, ox, y + 176, qW, 15, "Nord Frost", "nord_frost".equals(tc.activePresetId),
 						inside(mx, my, ox, y + 176, qW, 15), openAnim);
-				renderPillTab(g, ox + qW + 4, y + 176, qW, 15, "Emerald", "emerald_aurora_glass".equals(tc.activePresetId),
+				renderPillTab(g, ox + qW + 4, y + 176, qW, 15, "Tokyo Night", "tokyo_night".equals(tc.activePresetId),
 						inside(mx, my, ox + qW + 4, y + 176, qW, 15), openAnim);
-				renderPillTab(g, ox, y + 194, qW, 15, "Sakura", "sakura_rose_quartz".equals(tc.activePresetId),
-						inside(mx, my, ox, y + 194, qW, 15), openAnim);
-				renderPillTab(g, ox + qW + 4, y + 194, qW, 15, "Sapphire", "midnight_sapphire".equals(tc.activePresetId),
-						inside(mx, my, ox + qW + 4, y + 194, qW, 15), openAnim);
+				renderPillTab(g, ox, y + 194, ow, 15, "RGB Ambient", "rgb_ambient".equals(tc.activePresetId),
+						inside(mx, my, ox, y + 194, ow, 15), openAnim);
 			}
 			case 1 -> { // Kaca & Font
 				drawSettingsStepper(g, ox, y + 14, ow, "Opasitas", Math.round(gCfg.opacity * 100) + "%", mx, my, titleCol, subCol);
@@ -2041,21 +2108,21 @@ public final class MusicExpandedScreen extends Screen {
 			}
 			case 4 -> { // Online
 				String resMode = (mCfg.resolverApiUrl != null && !mCfg.resolverApiUrl.isBlank()) ? "Cloud API" : "Lokal + Cache";
-				g.drawString(font, "Mode: " + resMode, ox + 2, y + 18, 0xFF4ADE80, false);
-				g.drawString(font, "Cache: " + formatCacheSizeMb(), ox + 2, y + 34, subCol, false);
+				g.drawString(font, ClarityFont.text("Mode: " + resMode), ox + 2, y + 18, 0xFF4ADE80, false);
+				g.drawString(font, ClarityFont.text("Cache: " + formatCacheSizeMb()), ox + 2, y + 34, subCol, false);
 				renderWhitePill(g, ox, y + 54, ow, 16, "Hapus Cache Disk", inside(mx, my, ox, y + 54, ow, 16), openAnim);
-				g.drawString(font, "Auto-fallback YT/JS/SC", ox + 2, y + 78, subCol, false);
+				g.drawString(font, ClarityFont.text("Auto-fallback YT/JS/SC"), ox + 2, y + 78, subCol, false);
 			}
 			case 5 -> { // Lokal
-				g.drawString(font, "Folder: " + trimText(mCfg.musicFolder, ow - 44), ox + 2, y + 18, titleCol, false);
-				g.drawString(font, "Format: .ogg/.wav/.mp3", ox + 2, y + 34, subCol, false);
+				g.drawString(font, ClarityFont.text("Folder: " + trimText(mCfg.musicFolder, ow - 44)), ox + 2, y + 18, titleCol, false);
+				g.drawString(font, ClarityFont.text("Format: .ogg/.wav/.mp3"), ox + 2, y + 34, subCol, false);
 				renderWhitePill(g, ox, y + 54, ow, 16, "Buka Folder Musik", inside(mx, my, ox, y + 54, ow, 16), openAnim);
 			}
 			case 6 -> { // Playlist
 				renderWhitePill(g, ox, y + 14, ow, 16, "Shuffle: " + (mCfg.shuffleEnabled ? "ON" : "OFF"), inside(mx, my, ox, y + 14, ow, 16), openAnim);
 				renderWhitePill(g, ox, y + 34, ow, 16, "Repeat: " + mCfg.repeatMode.name(), inside(mx, my, ox, y + 34, ow, 16), openAnim);
-				g.drawString(font, "Favorit: " + mCfg.favorites.size() + " lagu", ox + 2, y + 58, subCol, false);
-				g.drawString(font, "Riwayat: " + mCfg.playHistory.size() + " lagu", ox + 2, y + 74, subCol, false);
+				g.drawString(font, ClarityFont.text("Favorit: " + mCfg.favorites.size() + " lagu"), ox + 2, y + 58, subCol, false);
+				g.drawString(font, ClarityFont.text("Riwayat: " + mCfg.playHistory.size() + " lagu"), ox + 2, y + 74, subCol, false);
 			}
 			case 7 -> { // EQ & DSP
 				renderWhitePill(g, ox, y + 14, ow, 16, "Preset: " + mCfg.eqPreset, inside(mx, my, ox, y + 14, ow, 16), openAnim);
@@ -2064,12 +2131,13 @@ public final class MusicExpandedScreen extends Screen {
 				drawSettingsStepper(g, ox, y + 74, ow, "Preamp", formatDb(mCfg.preampDb), mx, my, titleCol, subCol);
 			}
 			case 8 -> { // HUD & Lirik
-				renderWhitePill(g, ox, y + 14, half, 16, "HUD: " + (mCfg.enabled ? "ON" : "OFF"), inside(mx, my, ox, y + 14, half, 16), openAnim);
+				renderWhitePill(g, ox, y + 14, half, 16, "HUD: " + (mCfg.showNowPlayingHud ? "ON" : "OFF"), inside(mx, my, ox, y + 14, half, 16), openAnim);
 				renderWhitePill(g, ox + half + 4, y + 14, half, 16, "Lirik: " + (mCfg.showLyrics ? "ON" : "OFF"), inside(mx, my, ox + half + 4, y + 14, half, 16), openAnim);
 				renderWhitePill(g, ox, y + 34, ow, 16, "Posisi: " + mCfg.corner.name().replace('_', ' '), inside(mx, my, ox, y + 34, ow, 16), openAnim);
 				drawSettingsStepper(g, ox, y + 54, ow, "Offset X", mCfg.offsetX + "px", mx, my, titleCol, subCol);
 				drawSettingsStepper(g, ox, y + 74, ow, "Offset Y", mCfg.offsetY + "px", mx, my, titleCol, subCol);
-				renderWhitePill(g, ox, y + 96, ow, 16, "F3 Hide: " + (mCfg.hideInF3 ? "ON" : "OFF"), inside(mx, my, ox, y + 96, ow, 16), openAnim);
+				drawSettingsStepper(g, ox, y + 94, ow, "Ukuran", Math.round(mCfg.hudScale * 100) + "%", mx, my, titleCol, subCol);
+				renderWhitePill(g, ox, y + 116, ow, 16, "F3 Hide: " + (mCfg.hideInF3 ? "ON" : "OFF"), inside(mx, my, ox, y + 116, ow, 16), openAnim);
 			}
 			case 9 -> { // Live Chat
 				renderWhitePill(g, ox, y + 14, ow, 16, "Auto-Hide Idle: " + (mCfg.autoHideDisconnectedChat ? "ON" : "OFF"), inside(mx, my, ox, y + 14, ow, 16), openAnim);
@@ -2095,10 +2163,10 @@ public final class MusicExpandedScreen extends Screen {
 
 	private void drawSettingsStepper(GuiGraphics g, int x, int y, int w, String label, String value,
 									 int mx, int my, int titleCol, int subCol) {
-		g.drawString(font, label, x + 2, y + 4, subCol, false);
-		renderWhitePill(g, x + w - 58, y, 16, 15, "-", inside(mx, my, x + w - 58, y, 16, 15), openAnim);
+		g.drawString(font, ClarityFont.text(label), x + 2, y + 4, subCol, false);
+		renderWhitePill(g, x + w - 72, y, 16, 15, "-", inside(mx, my, x + w - 72, y, 16, 15), openAnim);
 		int vw = font.width(value);
-		g.drawString(font, value, x + w - 40 + (22 - vw) / 2, y + 4, titleCol, false);
+		g.drawString(font, ClarityFont.text(value), x + w - 55 + (38 - vw) / 2, y + 4, titleCol, false);
 		renderWhitePill(g, x + w - 16, y, 16, 15, "+", inside(mx, my, x + w - 16, y, 16, 15), openAnim);
 	}
 
@@ -2111,7 +2179,7 @@ public final class MusicExpandedScreen extends Screen {
 		if (settingsCat == 0) {
 			MusicConfig.TargetGrad tg = mCfg.targetGrad(mCfg.colorWheelTarget);
 			preset = ClarityGradientTheme.forTarget(mCfg.colorWheelTarget);
-			g.drawString(font, trimText("WHEEL: " + MusicConfig.COLOR_TARGET_NAMES[mCfg.colorWheelTarget].toUpperCase(java.util.Locale.ROOT), iw), ix, y + 7, subCol, false);
+			g.drawString(font, ClarityFont.text(trimText("WHEEL: " + MusicConfig.COLOR_TARGET_NAMES[mCfg.colorWheelTarget].toUpperCase(java.util.Locale.ROOT), iw)), ix, y + 7, subCol, false);
 			wheelStops[0] = tg.colorA;
 			wheelStops[1] = tg.colorB;
 			wheelStops[2] = tg.colorC;
@@ -2142,7 +2210,7 @@ public final class MusicExpandedScreen extends Screen {
 			return;
 		}
 
-		g.drawString(font, "LIVE PREVIEW STUDIO", ix, y + 8, subCol, false);
+		g.drawString(font, ClarityFont.text("LIVE PREVIEW STUDIO"), ix, y + 8, subCol, false);
 
 		// Live Gradient Preview Card
 		int cardY = y + 22;
@@ -2152,20 +2220,20 @@ public final class MusicExpandedScreen extends Screen {
 		GradientRenderer.fillHorizontalGradient(g, ix + 6, cardY + 6, iw - 12, 3, preset, mCfg.gradientSpeed, openAnim);
 		GradientRenderer.drawGradientText(g, font, trimText("Clarity Glass", iw - 14), ix + 7, cardY + 14,
 				preset, mCfg.gradientSpeed, openAnim, false);
-		g.drawString(font, trimText(preset.name(), iw - 14), ix + 7, cardY + 26, subCol, false);
+		g.drawString(font, ClarityFont.text(trimText(preset.name(), iw - 14)), ix + 7, cardY + 26, subCol, false);
 		g.fill(ix + 7, cardY + 42, ix + iw - 7, cardY + 45, 0x33FFFFFF);
 		GradientRenderer.fillHorizontalGradient(g, ix + 7, cardY + 42, Math.max(12, Math.round((iw - 14) * 0.65f)), 3,
 				preset, mCfg.gradientSpeed, openAnim);
 
-		g.drawString(font, trimText("SFX: " + (mCfg.uiBubbleSfx ? "ON" : "OFF") + " " + String.format(java.util.Locale.ROOT, "%.2fx", mCfg.bubbleSpeed), iw),
+		g.drawString(font, ClarityFont.text(trimText("SFX: " + (mCfg.uiBubbleSfx ? "ON" : "OFF") + " " + String.format(java.util.Locale.ROOT, "%.2fx", mCfg.bubbleSpeed), iw)),
 				ix, y + 88, titleCol, false);
-		g.drawString(font, trimText("Cache: " + formatCacheSizeMb(), iw), ix, y + 100, 0xFF4ADE80, false);
+		g.drawString(font, ClarityFont.text(trimText("Cache: " + formatCacheSizeMb(), iw)), ix, y + 100, 0xFF4ADE80, false);
 
 		renderWhitePill(g, ix, y + h - 44, iw, 16, "Test Bubble Pop", inside(mx, my, ix, y + h - 44, iw, 16), openAnim);
 		renderWhitePill(g, ix, y + h - 24, iw, 16, "Reset Pengaturan", inside(mx, my, ix, y + h - 24, iw, 16), openAnim);
 
 		if (System.currentTimeMillis() < settingsToastUntilMs && !settingsToast.isBlank()) {
-			g.drawString(font, trimText(settingsToast, iw), ix, y + h - 58, 0xFF4ADE80, false);
+			g.drawString(font, ClarityFont.text(trimText(settingsToast, iw)), ix, y + h - 58, 0xFF4ADE80, false);
 		}
 	}
 
@@ -2219,7 +2287,7 @@ public final class MusicExpandedScreen extends Screen {
 					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.TAB);
 					return true;
 				}
-				if (inside(mx, my, ox + ow - 58, bodyY + 54, 16, 15)) {
+				if (inside(mx, my, ox + ow - 72, bodyY + 54, 16, 15)) {
 					tg.enabled = true;
 					tg.opacity = Math.max(0.10f, tg.opacity - 0.05f);
 					mCfg.save();
@@ -2233,7 +2301,7 @@ public final class MusicExpandedScreen extends Screen {
 					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
 					return true;
 				}
-				if (inside(mx, my, ox + ow - 58, bodyY + 74, 16, 15)) {
+				if (inside(mx, my, ox + ow - 72, bodyY + 74, 16, 15)) {
 					mCfg.gradientSpeed = Math.max(0.1f, mCfg.gradientSpeed - 0.2f);
 					mCfg.save();
 					BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK);
@@ -2280,19 +2348,18 @@ public final class MusicExpandedScreen extends Screen {
 					return true;
 				}
 				int qW = (ow - 4) / 2;
-				if (inside(mx, my, ox, bodyY + 158, qW, 15)) { ClarityThemeConfig.get().applyPreset("liquid_glass_default"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
-				if (inside(mx, my, ox + qW + 4, bodyY + 158, qW, 15)) { ClarityThemeConfig.get().applyPreset("velvet_amethyst_glass"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
-				if (inside(mx, my, ox, bodyY + 176, qW, 15)) { ClarityThemeConfig.get().applyPreset("ios_obsidian_notch"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
-				if (inside(mx, my, ox + qW + 4, bodyY + 176, qW, 15)) { ClarityThemeConfig.get().applyPreset("emerald_aurora_glass"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
-				if (inside(mx, my, ox, bodyY + 194, qW, 15)) { ClarityThemeConfig.get().applyPreset("sakura_rose_quartz"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
-				if (inside(mx, my, ox + qW + 4, bodyY + 194, qW, 15)) { ClarityThemeConfig.get().applyPreset("midnight_sapphire"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox, bodyY + 158, qW, 15)) { ClarityThemeConfig.get().applyPreset("frosted_blur"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox + qW + 4, bodyY + 158, qW, 15)) { ClarityThemeConfig.get().applyPreset("catppuccin_mocha"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox, bodyY + 176, qW, 15)) { ClarityThemeConfig.get().applyPreset("nord_frost"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox + qW + 4, bodyY + 176, qW, 15)) { ClarityThemeConfig.get().applyPreset("tokyo_night"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
+				if (inside(mx, my, ox, bodyY + 194, ow, 15)) { ClarityThemeConfig.get().applyPreset("rgb_ambient"); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
 			}
 			case 1 -> { // Kaca & Font
-				if (inside(mx, my, ox + ow - 58, bodyY + 14, 16, 15)) { gCfg.opacity = Math.max(0.10f, gCfg.opacity - 0.05f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 72, bodyY + 14, 16, 15)) { gCfg.opacity = Math.max(0.10f, gCfg.opacity - 0.05f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox + ow - 16, bodyY + 14, 16, 15)) { gCfg.opacity = Math.min(0.95f, gCfg.opacity + 0.05f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox + ow - 58, bodyY + 34, 16, 15)) { gCfg.blurRadius = Math.max(0.0f, gCfg.blurRadius - 5.0f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 72, bodyY + 34, 16, 15)) { gCfg.blurRadius = Math.max(0.0f, gCfg.blurRadius - 5.0f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox + ow - 16, bodyY + 34, 16, 15)) { gCfg.blurRadius = Math.min(80.0f, gCfg.blurRadius + 5.0f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox + ow - 58, bodyY + 54, 16, 15)) { gCfg.cornerRadius = Math.max(4.0f, gCfg.cornerRadius - 2.0f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 72, bodyY + 54, 16, 15)) { gCfg.cornerRadius = Math.max(4.0f, gCfg.cornerRadius - 2.0f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox + ow - 16, bodyY + 54, 16, 15)) { gCfg.cornerRadius = Math.min(20.0f, gCfg.cornerRadius + 2.0f); gCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox, bodyY + 74, ow, 16)) {
 					var fonts = MusicConfig.LYRIC_FONTS;
@@ -2312,11 +2379,11 @@ public final class MusicExpandedScreen extends Screen {
 			case 3 -> { // Bubble SFX
 				if (inside(mx, my, ox, bodyY + 14, half, 16)) { mCfg.uiBubbleSfx = !mCfg.uiBubbleSfx; mCfg.save(); BubbleSfxEngine.get().play(mCfg.uiBubbleSfx ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
 				if (inside(mx, my, ox + half + 4, bodyY + 14, half, 16)) { mCfg.uiHoverSfx = !mCfg.uiHoverSfx; mCfg.save(); BubbleSfxEngine.get().play(mCfg.uiHoverSfx ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
-				if (inside(mx, my, ox + ow - 58, bodyY + 34, 16, 15)) { mCfg.uiSfxVolume = Math.max(0.0f, mCfg.uiSfxVolume - 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 72, bodyY + 34, 16, 15)) { mCfg.uiSfxVolume = Math.max(0.0f, mCfg.uiSfxVolume - 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox + ow - 16, bodyY + 34, 16, 15)) { mCfg.uiSfxVolume = Math.min(1.0f, mCfg.uiSfxVolume + 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox + ow - 58, bodyY + 54, 16, 15)) { mCfg.bubbleSpeed = Math.max(0.75f, mCfg.bubbleSpeed - 0.15f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 72, bodyY + 54, 16, 15)) { mCfg.bubbleSpeed = Math.max(0.75f, mCfg.bubbleSpeed - 0.15f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox + ow - 16, bodyY + 54, 16, 15)) { mCfg.bubbleSpeed = Math.min(2.0f, mCfg.bubbleSpeed + 0.15f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox + ow - 58, bodyY + 74, 16, 15)) { mCfg.bubblePitchShift = Math.max(-6, mCfg.bubblePitchShift - 1); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 72, bodyY + 74, 16, 15)) { mCfg.bubblePitchShift = Math.max(-6, mCfg.bubblePitchShift - 1); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox + ow - 16, bodyY + 74, 16, 15)) { mCfg.bubblePitchShift = Math.min(6, mCfg.bubblePitchShift + 1); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox, bodyY + 96, ow, 16)) { BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.SUCCESS); return true; }
 			}
@@ -2364,18 +2431,20 @@ public final class MusicExpandedScreen extends Screen {
 				}
 				if (inside(mx, my, ox, bodyY + 34, ow, 16)) { mCfg.autoDucking = !mCfg.autoDucking; mCfg.save(); BubbleSfxEngine.get().play(mCfg.autoDucking ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
 				if (inside(mx, my, ox, bodyY + 54, ow, 16)) { mCfg.vocalBoost = !mCfg.vocalBoost; mCfg.save(); BubbleSfxEngine.get().play(mCfg.vocalBoost ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
-				if (inside(mx, my, ox + ow - 58, bodyY + 74, 16, 15)) { mCfg.preampDb = Math.max(-12.0f, mCfg.preampDb - 1.0f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 72, bodyY + 74, 16, 15)) { mCfg.preampDb = Math.max(-12.0f, mCfg.preampDb - 1.0f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox + ow - 16, bodyY + 74, 16, 15)) { mCfg.preampDb = Math.min(12.0f, mCfg.preampDb + 1.0f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 			}
 			case 8 -> { // HUD & Lirik
-				if (inside(mx, my, ox, bodyY + 14, half, 16)) { mCfg.enabled = !mCfg.enabled; mCfg.save(); BubbleSfxEngine.get().play(mCfg.enabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox, bodyY + 14, half, 16)) { mCfg.showNowPlayingHud = !mCfg.showNowPlayingHud; mCfg.save(); BubbleSfxEngine.get().play(mCfg.showNowPlayingHud ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
 				if (inside(mx, my, ox + half + 4, bodyY + 14, half, 16)) { mCfg.showLyrics = !mCfg.showLyrics; mCfg.save(); BubbleSfxEngine.get().play(mCfg.showLyrics ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
 				if (inside(mx, my, ox, bodyY + 34, ow, 16)) { var vals = MusicConfig.HudCorner.values(); mCfg.corner = vals[(mCfg.corner.ordinal() + 1) % vals.length]; mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox + ow - 58, bodyY + 54, 16, 15)) { mCfg.offsetX = Math.max(0, mCfg.offsetX - 4); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox + ow - 16, bodyY + 54, 16, 15)) { mCfg.offsetX = Math.min(200, mCfg.offsetX + 4); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox + ow - 58, bodyY + 74, 16, 15)) { mCfg.offsetY = Math.max(0, mCfg.offsetY - 4); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox + ow - 16, bodyY + 74, 16, 15)) { mCfg.offsetY = Math.min(200, mCfg.offsetY + 4); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox, bodyY + 96, ow, 16)) { mCfg.hideInF3 = !mCfg.hideInF3; mCfg.save(); BubbleSfxEngine.get().play(mCfg.hideInF3 ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
+				if (inside(mx, my, ox + ow - 72, bodyY + 54, 16, 15)) { mCfg.offsetX = Math.max(0, mCfg.offsetX - 8); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 54, 16, 15)) { mCfg.offsetX = Math.min(600, mCfg.offsetX + 8); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 72, bodyY + 74, 16, 15)) { mCfg.offsetY = Math.max(0, mCfg.offsetY - 8); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 74, 16, 15)) { mCfg.offsetY = Math.min(400, mCfg.offsetY + 8); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 72, bodyY + 94, 16, 15)) { mCfg.hudScale = Math.max(0.5f, Math.round((mCfg.hudScale - 0.1f) * 10.0f) / 10.0f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 16, bodyY + 94, 16, 15)) { mCfg.hudScale = Math.min(1.6f, Math.round((mCfg.hudScale + 0.1f) * 10.0f) / 10.0f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox, bodyY + 116, ow, 16)) { mCfg.hideInF3 = !mCfg.hideInF3; mCfg.save(); BubbleSfxEngine.get().play(mCfg.hideInF3 ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
 			}
 			case 9 -> { // Live Chat
 				if (inside(mx, my, ox, bodyY + 14, ow, 16)) { mCfg.autoHideDisconnectedChat = !mCfg.autoHideDisconnectedChat; mCfg.save(); BubbleSfxEngine.get().play(mCfg.autoHideDisconnectedChat ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
@@ -2385,9 +2454,9 @@ public final class MusicExpandedScreen extends Screen {
 			case 10 -> { // SociaBuzz
 				if (inside(mx, my, ox, bodyY + 14, half, 16)) { mCfg.ttsEnabled = !mCfg.ttsEnabled; mCfg.save(); BubbleSfxEngine.get().play(mCfg.ttsEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
 				if (inside(mx, my, ox + half + 4, bodyY + 14, half, 16)) { mCfg.goalEnabled = !mCfg.goalEnabled; mCfg.save(); BubbleSfxEngine.get().play(mCfg.goalEnabled ? BubbleSfxEngine.SoundType.TOGGLE_ON : BubbleSfxEngine.SoundType.TOGGLE_OFF); return true; }
-				if (inside(mx, my, ox + ow - 58, bodyY + 34, 16, 15)) { mCfg.ttsVolume = Math.max(0.0f, mCfg.ttsVolume - 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 72, bodyY + 34, 16, 15)) { mCfg.ttsVolume = Math.max(0.0f, mCfg.ttsVolume - 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox + ow - 16, bodyY + 34, 16, 15)) { mCfg.ttsVolume = Math.min(1.0f, mCfg.ttsVolume + 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
-				if (inside(mx, my, ox + ow - 58, bodyY + 54, 16, 15)) { mCfg.mediaScale = Math.max(0.6f, mCfg.mediaScale - 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
+				if (inside(mx, my, ox + ow - 72, bodyY + 54, 16, 15)) { mCfg.mediaScale = Math.max(0.6f, mCfg.mediaScale - 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox + ow - 16, bodyY + 54, 16, 15)) { mCfg.mediaScale = Math.min(1.6f, mCfg.mediaScale + 0.1f); mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox, bodyY + 74, ow, 16)) { var vals = MusicConfig.AlertPosition.values(); mCfg.alertPosition = vals[(mCfg.alertPosition.ordinal() + 1) % vals.length]; mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
 				if (inside(mx, my, ox, bodyY + 94, ow, 16)) { var vals = MusicConfig.MediaPosition.values(); mCfg.mediaPosition = vals[(mCfg.mediaPosition.ordinal() + 1) % vals.length]; mCfg.save(); BubbleSfxEngine.get().play(BubbleSfxEngine.SoundType.CLICK); return true; }
@@ -2532,13 +2601,14 @@ public final class MusicExpandedScreen extends Screen {
 		int listH = Math.max(ROW_H, bottomY - listY);
 		int visibleRows = Math.max(1, listH / ROW_H);
 		g.enableScissor(leftX, listY, leftX + leftW, listY + listH);
+		try {
 		TrackState state = manager.currentState();
 
 		if (!playlistQueueView) {
 			List<MusicConfig.SavedTrack> favs = MusicConfig.get().favorites;
 			if (favs.isEmpty()) {
-				g.drawString(font, "Belum ada lagu favorit", leftX + 2, listY + 12, titleColor, false);
-				g.drawString(font, "Klik ♥ di tab Online untuk menyimpan", leftX + 2, listY + 24, subColor, false);
+				g.drawString(font, ClarityFont.text("Belum ada lagu favorit"), leftX + 2, listY + 12, titleColor, false);
+				g.drawString(font, ClarityFont.text("Klik ♥ di tab Online untuk menyimpan"), leftX + 2, listY + 24, subColor, false);
 			} else {
 				for (int i = 0; i < visibleRows; i++) {
 					int idx = playlistScroll + i;
@@ -2554,19 +2624,19 @@ public final class MusicExpandedScreen extends Screen {
 					renderer.renderAlbumArt(g, thumb, leftX + 3, rowY + 2, 18, 4.0f, openAnim);
 					GlassRenderer.renderGlassPanelWithColor(g, leftX + 24, rowY + 11, 18, 9, 3.0f,
 							withAlpha(fav.badgeColor, 0.85f * openAnim), 0.0f);
-					g.drawString(font, fav.badgeCode, leftX + 26, rowY + 12, 0xFFFFFFFF, false);
-					g.drawString(font, trimText((active ? "▶ " : "") + fav.title, leftW - 56), leftX + 25, rowY + 2, titleColor, false);
-					g.drawString(font, trimText(fav.artist, leftW - 76), leftX + 45, rowY + 12, subColor, false);
+					g.drawString(font, ClarityFont.text(fav.badgeCode), leftX + 26, rowY + 12, 0xFFFFFFFF, false);
+					g.drawString(font, ClarityFont.text(trimText((active ? "▶ " : "") + fav.title, leftW - 56)), leftX + 25, rowY + 2, titleColor, false);
+					g.drawString(font, ClarityFont.text(trimText(fav.artist, leftW - 76)), leftX + 45, rowY + 12, subColor, false);
 
-					g.drawString(font, "+", leftX + leftW - 24, rowY + 6, subColor, false);
-					g.drawString(font, "♥", leftX + leftW - 12, rowY + 6, 0xFFFF4D6D, false);
+					ClarityFont.drawIcon(g, ClarityFont.ICON_PLUS, leftX + leftW - 25, rowY + 6, 9, subColor);
+					ClarityFont.drawIcon(g, ClarityFont.ICON_HEART, leftX + leftW - 13, rowY + 6, 9, 0xFFFF4D6D);
 				}
 			}
 		} else {
 			List<OnlineMusicProvider.SearchResult> qItems = hybrid != null ? hybrid.onlineQueue() : List.of();
 			if (qItems.isEmpty()) {
-				g.drawString(font, "Antrian kosong", leftX + 2, listY + 12, titleColor, false);
-				g.drawString(font, "Klik + di tab Online untuk menambah", leftX + 2, listY + 24, subColor, false);
+				g.drawString(font, ClarityFont.text("Antrian kosong"), leftX + 2, listY + 12, titleColor, false);
+				g.drawString(font, ClarityFont.text("Klik + di tab Online untuk menambah"), leftX + 2, listY + 24, subColor, false);
 			} else {
 				for (int i = 0; i < visibleRows; i++) {
 					int idx = playlistScroll + i;
@@ -2579,15 +2649,17 @@ public final class MusicExpandedScreen extends Screen {
 
 					Identifier thumb = hybrid != null ? hybrid.onlineThumbnail(q.id()) : null;
 					renderer.renderAlbumArt(g, thumb, leftX + 3, rowY + 2, 18, 4.0f, openAnim);
-					g.drawString(font, trimText((idx + 1) + ". " + q.title(), leftW - 44), leftX + 25, rowY + 2, titleColor, false);
-					g.drawString(font, trimText(q.artist(), leftW - 44), leftX + 25, rowY + 12, subColor, false);
-					g.drawString(font, "×", leftX + leftW - 11, rowY + 6, 0xFFF87171, false);
+					g.drawString(font, ClarityFont.text(trimText((idx + 1) + ". " + q.title(), leftW - 44)), leftX + 25, rowY + 2, titleColor, false);
+					g.drawString(font, ClarityFont.text(trimText(q.artist(), leftW - 44)), leftX + 25, rowY + 12, subColor, false);
+					g.drawString(font, ClarityFont.text("×"), leftX + leftW - 11, rowY + 6, 0xFFF87171, false);
 				}
 			}
 		}
-		g.disableScissor();
+		} finally {
+			g.disableScissor();
+		}
 		if (System.currentTimeMillis() < queuedFeedbackUntilMs && !lastQueuedFeedback.isBlank()) {
-			g.drawString(font, trimText(lastQueuedFeedback, leftW - 6), leftX + 2, bottomY - 10, 0xFF4ADE80, false);
+			g.drawString(font, ClarityFont.text(trimText(lastQueuedFeedback, leftW - 6)), leftX + 2, bottomY - 10, 0xFF4ADE80, false);
 		}
 	}
 
@@ -2617,22 +2689,22 @@ public final class MusicExpandedScreen extends Screen {
 				g.fill(popX + 2, iy, popX + popW - 2, iy + 13, sel ? 0x44FFFFFF : 0x28FFFFFF);
 			}
 			g.fill(popX + 6, iy + 4, popX + 10, iy + 8, colors[i]);
-			g.drawString(font, names[i], popX + 14, iy + 3, sel ? 0xFFFFFFFF : titleColor, false);
+			g.drawString(font, ClarityFont.text(names[i]), popX + 14, iy + 3, sel ? 0xFFFFFFFF : titleColor, false);
 
 			if (i > 0 && hybrid != null) {
 				var info = hybrid.onlineProviderInfo(ids[i]);
 				if (info.status() == com.daffacandi.claritystream.client.music.audio.MusicSourceProvider.ProviderStatus.LOADING) {
 					String dots = ((System.currentTimeMillis() / 250L) % 2L == 0L) ? "..." : "..";
-					g.drawString(font, dots, popX + popW - font.width(dots) - 5, iy + 3, 0xFFFACC15, false);
+					g.drawString(font, ClarityFont.text(dots), popX + popW - font.width(dots) - 5, iy + 3, 0xFFFACC15, false);
 				} else if (info.status() == com.daffacandi.claritystream.client.music.audio.MusicSourceProvider.ProviderStatus.ERROR) {
 					String errTag = "• Err";
-					g.drawString(font, errTag, popX + popW - font.width(errTag) - 5, iy + 3, 0xFFF87171, false);
+					g.drawString(font, ClarityFont.text(errTag), popX + popW - font.width(errTag) - 5, iy + 3, 0xFFF87171, false);
 					if (hov && info.error() != null && !info.error().isBlank()) {
 						hoveredError = info.error();
 					}
 				} else if (info.status() == com.daffacandi.claritystream.client.music.audio.MusicSourceProvider.ProviderStatus.OK) {
 					String okTag = "• " + info.count();
-					g.drawString(font, okTag, popX + popW - font.width(okTag) - 5, iy + 3, 0xFF4ADE80, false);
+					g.drawString(font, ClarityFont.text(okTag), popX + popW - font.width(okTag) - 5, iy + 3, 0xFF4ADE80, false);
 				}
 			}
 		}
@@ -2642,7 +2714,7 @@ public final class MusicExpandedScreen extends Screen {
 			int tx = Math.min(mouseX + 6, this.width - tw - 4);
 			int ty = Math.max(4, mouseY - 14);
 			g.fill(tx, ty, tx + tw, ty + 13, 0xF0181D2B);
-			g.drawString(font, tip, tx + 4, ty + 3, 0xFFFCA5A5, false);
+			g.drawString(font, ClarityFont.text(tip), tx + 4, ty + 3, 0xFFFCA5A5, false);
 		}
 	}
 

@@ -35,6 +35,7 @@ public final class DonationTtsEngine implements AutoCloseable {
 	private static final float CHIME_RATE = 44100.0f;
 	private static final int MAX_TTS_CHUNK = 180;
 
+	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("ClarityTTS");
 	private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
 		Thread t = new Thread(r, "Clarity-Donation-TTS");
 		t.setDaemon(true);
@@ -110,7 +111,7 @@ public final class DonationTtsEngine implements AutoCloseable {
 					}
 				}
 			} catch (Throwable t) {
-				System.err.println("[ClarityTTS] error: " + t.getMessage());
+				LOGGER.warn("[ClarityTTS] error: {}", t.getMessage());
 			} finally {
 				speaking.set(false);
 				if (afterTts != null && !cancelled.get()) {
@@ -206,7 +207,7 @@ public final class DonationTtsEngine implements AutoCloseable {
 					}
 				}
 			} catch (Throwable t) {
-				System.err.println("[ClarityTTS][Google] " + t.getMessage());
+				LOGGER.warn("[ClarityTTS][Google] {}", t.getMessage());
 				return false;
 			} finally {
 				if (line != null) {
@@ -235,15 +236,18 @@ public final class DonationTtsEngine implements AutoCloseable {
 		if (!System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
 			return;
 		}
-		String safe = text.replace("'", " ").replace("\"", " ").replace("\n", " ").replace("\r", " ");
+		String trimmed = text.length() > 200 ? text.substring(0, 200) : text;
+		String safe = trimmed.replace("'", " ").replace("\"", " ").replace("\n", " ").replace("\r", " ");
 		String script = "Add-Type -AssemblyName System.Speech; $s = New-Object System.Speech.Synthesis.SpeechSynthesizer; $s.Rate = 1; $s.Speak('" + safe + "')";
 		Process p = null;
 		try {
 			p = new ProcessBuilder("powershell.exe", "-NoProfile", "-Command", script).start();
 			activeProc = p;
-			p.waitFor();
+			if (!p.waitFor(12, java.util.concurrent.TimeUnit.SECONDS)) {
+				p.destroyForcibly();
+			}
 		} catch (Throwable t) {
-			System.err.println("[ClarityTTS][WinFallback] " + t.getMessage());
+			LOGGER.warn("[ClarityTTS][WinFallback] {}", t.getMessage());
 		} finally {
 			if (p != null) p.destroyForcibly();
 			activeProc = null;

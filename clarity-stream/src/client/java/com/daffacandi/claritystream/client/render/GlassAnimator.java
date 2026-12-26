@@ -12,8 +12,12 @@ public final class GlassAnimator {
 	public static void tickFrame() {
 		long now = System.nanoTime();
 		float dt = (now - lastFrameNanos) / 1_000_000_000.0f;
+		// Guard against multiple overlays calling tickFrame() in the same render frame
+		if (dt < 0.002f) {
+			return;
+		}
 		lastFrameNanos = now;
-		frameDelta = Math.max(0.001f, Math.min(0.05f, dt));
+		frameDelta = Math.max(0.002f, Math.min(0.05f, dt));
 	}
 
 	public static float dt() {

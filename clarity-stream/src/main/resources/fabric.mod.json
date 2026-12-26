@@ -11,9 +11,6 @@
 	"icon": "assets/clarity-stream/icon.png",
 	"environment": "client",
 	"entrypoints": {
-		"main": [
-			"com.daffacandi.claritystream.ClarityStreamMod"
-		],
 		"client": [
 			"com.daffacandi.claritystream.client.ClarityStreamClient"
 		]

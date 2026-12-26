@@ -110,7 +110,13 @@ public class GlassConfig {
 		clamp();
 		try {
 			Files.createDirectories(CONFIG_PATH.getParent());
-			Files.writeString(CONFIG_PATH, GSON.toJson(this));
+			Path tmp = CONFIG_PATH.resolveSibling(CONFIG_PATH.getFileName() + ".tmp");
+			Files.writeString(tmp, GSON.toJson(this));
+			try {
+				Files.move(tmp, CONFIG_PATH, java.nio.file.StandardCopyOption.REPLACE_EXISTING, java.nio.file.StandardCopyOption.ATOMIC_MOVE);
+			} catch (IOException atomicEx) {
+				Files.move(tmp, CONFIG_PATH, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+			}
 		} catch (IOException ignored) {
 		}
 	}

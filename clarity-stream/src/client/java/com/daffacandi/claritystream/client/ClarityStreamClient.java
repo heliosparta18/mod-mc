@@ -6,6 +6,7 @@ import com.daffacandi.claritystream.client.music.core.LiveChatManager;
 import com.daffacandi.claritystream.client.music.core.MusicManager;
 import com.daffacandi.claritystream.client.music.core.SociaBuzzManager;
 import com.daffacandi.claritystream.client.music.input.MusicInputHandler;
+import com.daffacandi.claritystream.client.music.render.DynamicIslandOverlay;
 import com.daffacandi.claritystream.client.music.render.LiveChatOverlay;
 import com.daffacandi.claritystream.client.music.render.MusicHudOverlay;
 import com.daffacandi.claritystream.client.music.render.SociaBuzzOverlay;
@@ -21,12 +22,16 @@ public class ClarityStreamClient implements ClientModInitializer {
 		MusicManager.get().init(HybridMusicProvider::new);
 		MusicInputHandler.register();
 		HudRenderCallback.EVENT.register(MusicHudOverlay::render);
+		HudRenderCallback.EVENT.register(DynamicIslandOverlay::render);
 		HudRenderCallback.EVENT.register(LiveChatOverlay::render);
 		HudRenderCallback.EVENT.register(SociaBuzzOverlay::render);
 		ClientLifecycleEvents.CLIENT_STOPPING.register(client -> {
 			SociaBuzzManager.get().close();
+			SociaBuzzOverlay.close();
 			LiveChatManager.get().close();
 			MusicManager.get().close();
+			com.daffacandi.claritystream.client.music.render.PosterColorExtractor.shutdown();
+			com.daffacandi.claritystream.client.render.GlassRenderer.closeBackdrop();
 		});
 	}
 }
