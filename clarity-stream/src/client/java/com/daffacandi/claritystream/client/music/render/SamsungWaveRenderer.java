@@ -10,6 +10,7 @@ import net.minecraft.client.gui.GuiGraphics;
 public final class SamsungWaveRenderer {
 	private static float phase = 0.0f;
 	private static float activity = 0.0f;
+	private static float curR = 255.0f, curG = 255.0f, curB = 255.0f;
 	private static long lastNs = System.nanoTime();
 
 	private SamsungWaveRenderer() {}
@@ -25,20 +26,29 @@ public final class SamsungWaveRenderer {
 
 	/**
 	 * Renders 3 overlapping monochromatic solid wave hills rising from baselineY.
-	 * Uses baseRgb (or white fallback) with distinct solid shades and opacity per layer.
+	 * Uses smoothly lerped baseRgb (or white fallback) with distinct solid shades and opacity per layer.
 	 */
 	public static void render(GuiGraphics g, int x, int baselineY, int width, int maxHillH,
 							  float progress, int baseRgb, boolean playing, float alpha, boolean showThumb) {
 		if (width <= 8 || alpha <= 0.01f) return;
 		tick(playing);
 
+		// Smooth RGB color lerp (~0.35s) when switching tracks
+		float tr = (baseRgb >>> 16) & 0xFF;
+		float tg = (baseRgb >>> 8) & 0xFF;
+		float tb = baseRgb & 0xFF;
+		curR += (tr - curR) * 0.10f;
+		curG += (tg - curG) * 0.10f;
+		curB += (tb - curB) * 0.10f;
+		int smoothRgb = (clamp(Math.round(curR)) << 16) | (clamp(Math.round(curG)) << 8) | clamp(Math.round(curB));
+
 		float prog = Math.max(0.0f, Math.min(1.0f, progress));
-		boolean isWhite = (baseRgb & 0x00FFFFFF) == 0x00FFFFFF;
+		boolean isWhite = (smoothRgb & 0x00FFFFFF) >= 0xF5F5F5;
 
 		// 3 strictly solid flat colors (same hue family, NO gradient)
-		int backCol = withAlpha(shiftLuminance(baseRgb, isWhite ? 0.0f : 0.22f), (isWhite ? 0.30f : 0.35f) * alpha);
-		int midCol = withAlpha(shiftLuminance(baseRgb, isWhite ? 0.0f : -0.10f), (isWhite ? 0.55f : 0.60f) * alpha);
-		int frontCol = withAlpha(baseRgb, (isWhite ? 0.90f : 0.94f) * alpha);
+		int backCol = withAlpha(shiftLuminance(smoothRgb, isWhite ? 0.0f : 0.22f), (isWhite ? 0.30f : 0.35f) * alpha);
+		int midCol = withAlpha(shiftLuminance(smoothRgb, isWhite ? 0.0f : -0.10f), (isWhite ? 0.55f : 0.60f) * alpha);
+		int frontCol = withAlpha(smoothRgb, (isWhite ? 0.90f : 0.94f) * alpha);
 
 		// Clean flat base track first so wave hills sit flush right on top edge with zero gap
 		int trackH = showThumb ? 3 : 2;

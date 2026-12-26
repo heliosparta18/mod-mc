@@ -119,6 +119,7 @@ public final class MusicConfig {
 	public boolean autoDucking = true;
 	public boolean chatSongRequestEnabled = false;
 	public boolean shuffleEnabled = true;
+	public java.util.List<String> blockedTrackIds = new java.util.ArrayList<>();
 	public RepeatMode repeatMode = RepeatMode.OFF;
 	public String eqPreset = "Flat";
 	public java.util.List<String> searchHistory = new java.util.ArrayList<>();
@@ -517,5 +518,6 @@ public final class MusicConfig {
 		if (eqPreset == null || eqPreset.isBlank()) eqPreset = "Flat";
 		if (searchHistory == null) searchHistory = new java.util.ArrayList<>();
 		if (playHistory == null) playHistory = new java.util.ArrayList<>();
+		if (blockedTrackIds == null) blockedTrackIds = new java.util.ArrayList<>();
 	}
 }
