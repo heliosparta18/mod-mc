@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "package": "com.daffacandi.honor.client.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "VillagerRenderStateMixin",
+    "VillagerRendererMixin",
+    "VillagerModelMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

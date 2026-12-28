@@ -1,0 +1,15 @@
+{
+  "minScore": -100,
+  "maxScore": 100,
+  "witnessRadiusBlocks": 20,
+  "bountyPointsPerEmerald": 3,
+  "bountyDailyEmeraldCap": 5,
+  "respectedGiftCooldownMinutes": 10,
+  "heroGiftCooldownMinutes": 20,
+  "netheriteJackpotCooldownMinutes": 70,
+  "heroPityFailsBeforeBoost": 4,
+  "heroPityBoostedDiamondChance": 0.5,
+  "professionOverrideChance": 0.3,
+  "truceSecondsAfterPay": 18,
+  "heroNegativePenaltyMultiplier": 1.75
+}

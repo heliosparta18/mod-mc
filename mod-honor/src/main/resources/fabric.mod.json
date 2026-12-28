@@ -1,0 +1,32 @@
+{
+	"schemaVersion": 1,
+	"id": "honor",
+	"version": "${version}",
+	"name": "Villager Reputation System",
+	"description": "RDR2-inspired global Villager Honor & Reputation system with tiers, gifts, bounty recovery, and minimal HUD.",
+	"authors": [
+		"daffacandi"
+	],
+	"license": "CC0-1.0",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"com.daffacandi.honor.HonorMod"
+		],
+		"client": [
+			"com.daffacandi.honor.client.HonorClient"
+		]
+	},
+	"mixins": [
+		{
+			"config": "honor.client.mixins.json",
+			"environment": "client"
+		}
+	],
+	"depends": {
+		"fabricloader": ">=0.17.2",
+		"minecraft": "~1.21.11",
+		"java": ">=21",
+		"fabric-api": "*"
+	}
+}

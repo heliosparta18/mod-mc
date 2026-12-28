@@ -1,0 +1,12 @@
+{
+  "replace": false,
+  "values": [
+    "#minecraft:doors",
+    "minecraft:glass",
+    "minecraft:glass_pane",
+    "minecraft:white_stained_glass",
+    "minecraft:white_stained_glass_pane",
+    "minecraft:cobblestone_wall",
+    "minecraft:mossy_cobblestone_wall"
+  ]
+}
