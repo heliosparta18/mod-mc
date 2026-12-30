@@ -192,28 +192,14 @@ public final class GlassRenderer {
 	}
 
 	public static void renderSlotBox(GuiGraphics g, int x, int y, boolean hovered, GlassConfig cfg) {
-		float scale = hovered && cfg.smoothTransition ? 1.04f : 1.0f;
-		int slotBg = (Math.round(72.0f * (0.4f + cfg.opacity * 0.6f)) << 24) | 0x0A0C10;
-		float rim = hovered ? Math.min(1.0f, cfg.borderHighlight + 0.35f) : cfg.borderHighlight * 0.28f;
-
-		g.pose().pushMatrix();
-		if (scale != 1.0f) {
-			float cx = x + 9.0f;
-			float cy = y + 9.0f;
-			g.pose().translate(cx, cy);
-			g.pose().scale(scale, scale);
-			g.pose().translate(-cx, -cy);
-		}
-		renderGlassPanelWithColor(g, x, y, 18, 18, 3.0f, slotBg, rim);
-		Matrix3x2f pose = new Matrix3x2f(g.pose());
-		ScreenRectangle scissor = g.scissorStack.peek();
-		ScreenRectangle bounds = computeBounds(pose, x, y, 18, 18);
-		submitQuads(g, pose, scissor, bounds, vc -> {
-			emitQuad(vc, pose, x + 1, y + 1, 16, 1.0f, 0x55000000);
-			emitQuad(vc, pose, x + 1, y + 1, 1.0f, 16, 0x44000000);
-			emitQuad(vc, pose, x + 1, y + 16, 16, 1.0f, 0x22FFFFFF);
-		});
-		g.pose().popMatrix();
+		// Layer 1 non-glass flat slot: avoids nested glass shader/rim passes on container grids.
+		int fill = hovered ? 0x29FFFFFF : 0x12FFFFFF;
+		int border = hovered ? 0x66FFFFFF : 0x26FFFFFF;
+		g.fill(x + 1, y + 1, x + 17, y + 17, fill);
+		g.fill(x, y, x + 18, y + 1, border);
+		g.fill(x, y + 17, x + 18, y + 18, border);
+		g.fill(x, y + 1, x + 1, y + 17, border);
+		g.fill(x + 17, y + 1, x + 18, y + 17, border);
 	}
 
 	public static void renderGlassButtonBackground(

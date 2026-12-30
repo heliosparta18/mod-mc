@@ -22,12 +22,14 @@ public class ReputationConfig {
 	public int killHostileMin = 5;
 	public int killHostileMax = 15;
 	public int outlawPositiveBonus = 5;
-	public int cureZombieVillagerPoints = 20;
-	public int winRaidPoints = 30;
+	public int cureZombieVillagerPoints = 15;
+	public int winRaidPoints = 25;
 	public int fairTradeMin = 1;
 	public int fairTradeMax = 2;
 	public int tradeCooldownSeconds = 20;
 	public int replantCropPoints = 1;
+	public int replantCooldownSeconds = 3;
+	public int replantDailyCap = 10;
 
 	public int hitOnceMin = -5;
 	public int hitOnceMax = -3;

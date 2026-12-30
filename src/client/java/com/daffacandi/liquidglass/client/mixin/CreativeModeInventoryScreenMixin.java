@@ -73,17 +73,29 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
 		}
 
 		if (selectedTab != null && selectedTab.canScroll()) {
+			// Layer 1 flat recessed scrollbar track (no nested glass rim)
 			int trackX = this.leftPos + 174;
 			int trackY = this.topPos + 17;
-			GlassRenderer.renderGlassPanelWithColor(g, trackX, trackY, 14, 112, 4.0f, 0x40000000, 0.2f);
+			g.fill(trackX + 1, trackY + 1, trackX + 13, trackY + 111, 0x1A000000);
+			g.fill(trackX, trackY, trackX + 14, trackY + 1, 0x20FFFFFF);
+			g.fill(trackX, trackY + 111, trackX + 14, trackY + 112, 0x20FFFFFF);
+			g.fill(trackX, trackY + 1, trackX + 1, trackY + 111, 0x20FFFFFF);
+			g.fill(trackX + 13, trackY + 1, trackX + 14, trackY + 111, 0x20FFFFFF);
+			// Soft frosted thumb
 			int thumbY = this.topPos + 18 + (int) (95.0f * this.scrollOffs);
-			int thumbColor = this.canScroll() ? 0xAAFFFFFF : 0x44888888;
-			GlassRenderer.renderGlassPanelWithColor(g, trackX + 1, thumbY, 12, 15, 3.0f, thumbColor, 0.35f);
+			int thumbColor = this.canScroll() ? 0xB8FFFFFF : 0x44888888;
+			g.fill(trackX + 2, thumbY, trackX + 12, thumbY + 15, thumbColor);
 		}
 
 		if (selectedTab != null && selectedTab.getType() == CreativeModeTab.Type.INVENTORY
 				&& this.minecraft != null && this.minecraft.player != null) {
-			GlassRenderer.renderGlassPanelWithColor(g, this.leftPos + 72, this.topPos + 5, 34, 46, 5.0f, 0x44000000, 0.2f);
+			int px = this.leftPos + 72;
+			int py = this.topPos + 5;
+			g.fill(px + 1, py + 1, px + 33, py + 50, 0x1C000000);
+			g.fill(px, py, px + 34, py + 1, 0x22FFFFFF);
+			g.fill(px, py + 50, px + 34, py + 51, 0x22FFFFFF);
+			g.fill(px, py + 1, px + 1, py + 50, 0x22FFFFFF);
+			g.fill(px + 33, py + 1, px + 34, py + 50, 0x22FFFFFF);
 			InventoryScreen.renderEntityInInventoryFollowsMouse(
 					g, this.leftPos + 73, this.topPos + 6, this.leftPos + 105, this.topPos + 49,
 					20, 0.0625f, mouseX, mouseY, this.minecraft.player
@@ -105,9 +117,9 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
 		boolean isSelected = tab == selectedTab;
 		boolean isTop = tab.row() == CreativeModeTab.Row.TOP;
 		int x = this.leftPos + this.getTabX(tab);
-		int y = this.topPos + (isTop ? -28 : this.imageHeight - 4);
-		int boxY = y + (isTop ? 2 : 1);
+		// Keep a clean 3px gap between tab pills and the main panel rim (top & bottom)
 		int boxH = 26;
+		int boxY = isTop ? (this.topPos - boxH - 3) : (this.topPos + this.imageHeight + 3);
 
 		if (isSelected) {
 			if (this.liquidglass$tabPillX < 0.0f) {
@@ -117,15 +129,16 @@ public abstract class CreativeModeInventoryScreenMixin extends AbstractContainer
 				this.liquidglass$tabPillX = GlassAnimator.step(this.liquidglass$tabPillX, x + 1, 20.0f);
 				this.liquidglass$tabPillY = GlassAnimator.step(this.liquidglass$tabPillY, boxY, 20.0f);
 			}
-			int activeTint = GlassRenderer.computeTintColor(cfg, 0.92f);
+			int activeTint = GlassRenderer.computeTintColor(cfg, 0.90f);
 			GlassRenderer.renderGlassPanelWithColor(g, Math.round(this.liquidglass$tabPillX), Math.round(this.liquidglass$tabPillY),
-					24, boxH, 6.0f, activeTint, Math.min(1.0f, cfg.borderHighlight + 0.30f));
+					24, boxH, 6.0f, activeTint, Math.min(1.0f, cfg.borderHighlight + 0.25f));
 		} else {
-			int tabTint = GlassRenderer.computeTintColor(cfg, 0.44f);
-			GlassRenderer.renderGlassPanelWithColor(g, x + 1, boxY, 24, boxH, 6.0f, tabTint, cfg.borderHighlight * 0.50f);
+			int tabTint = GlassRenderer.computeTintColor(cfg, 0.42f);
+			GlassRenderer.renderGlassPanelWithColor(g, x + 1, boxY, 24, boxH, 6.0f, tabTint, cfg.borderHighlight * 0.42f);
 		}
 
-		int iconY = y + (isTop ? 7 : 6);
+		// Layer 2: sharp item icon centered inside tab at full opacity
+		int iconY = boxY + (boxH - 16) / 2;
 		g.renderItem(tab.getIconItem(), x + 5, iconY);
 		ci.cancel();
 	}

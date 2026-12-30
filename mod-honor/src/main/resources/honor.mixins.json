@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "package": "com.daffacandi.honor.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "IronGolemAiMixin",
+    "IronGolemMixin",
+    "LivingEntityDamageMixin",
+    "RaidMixin",
+    "VillagerTradeMixin",
+    "ZombieVillagerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

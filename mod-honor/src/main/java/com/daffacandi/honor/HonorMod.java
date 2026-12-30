@@ -2,17 +2,21 @@ package com.daffacandi.honor;
 
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.event.v1.EntitySleepEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.event.player.AttackEntityCallback;
 import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.fabricmc.fabric.api.event.player.UseBlockCallback;
 import net.fabricmc.fabric.api.event.player.UseEntityCallback;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.commands.Commands;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
@@ -25,15 +29,13 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.entity.npc.villager.Villager;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CropBlock;
 import net.minecraft.world.level.block.DoorBlock;
-
-import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 
 public class HonorMod implements ModInitializer {
 	public static final String MOD_ID = "honor";
@@ -43,10 +45,14 @@ public class HonorMod implements ModInitializer {
 	@Override
 	public void onInitialize() {
 		ReputationConfig.get();
+		ModSounds.init();
 
 		PayloadTypeRegistry.playS2C().register(HonorNetworking.HonorSyncPayload.TYPE, HonorNetworking.HonorSyncPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(HonorNetworking.OpenScreenPayload.TYPE, HonorNetworking.OpenScreenPayload.CODEC);
 		PayloadTypeRegistry.playS2C().register(HonorNetworking.VillagerSwingPayload.TYPE, HonorNetworking.VillagerSwingPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(HonorNetworking.VillagerAggroPayload.TYPE, HonorNetworking.VillagerAggroPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(HonorNetworking.VillageEventBannerPayload.TYPE, HonorNetworking.VillageEventBannerPayload.CODEC);
+		PayloadTypeRegistry.playS2C().register(HonorNetworking.HonorToastPayload.TYPE, HonorNetworking.HonorToastPayload.CODEC);
 		PayloadTypeRegistry.playC2S().register(HonorNetworking.PayBountyPayload.TYPE, HonorNetworking.PayBountyPayload.CODEC);
 
 		ServerPlayNetworking.registerGlobalReceiver(HonorNetworking.PayBountyPayload.TYPE, (payload, ctx) -> {
@@ -56,36 +62,53 @@ public class HonorMod implements ModInitializer {
 		ServerPlayConnectionEvents.JOIN.register((handler, sender, server) ->
 				ReputationManager.sync(handler.player, 0));
 
-		// Honor persists across death/respawn (never resets)
-		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) ->
-				ReputationManager.sync(newPlayer, 0));
+		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) ->
+				VillageRandomEventManager.onPlayerDisconnect(handler.player.getUUID()));
 
-		ServerLifecycleEvents.SERVER_STOPPING.register(server -> ReputationManager.saveAll());
+		// Honor persists across death/respawn (never resets); stop any active event backsound on respawn
+		ServerPlayerEvents.AFTER_RESPAWN.register((oldPlayer, newPlayer, alive) -> {
+			ReputationManager.sync(newPlayer, 0);
+			ServerPlayNetworking.send(newPlayer, new HonorNetworking.VillageEventBannerPayload((byte) 0, (byte) 0, false, ""));
+		});
+
+		// Sleep Interruption event (~25% chance when sleeping inside a village off cooldown)
+		EntitySleepEvents.START_SLEEPING.register((entity, sleepingPos) -> {
+			if (entity instanceof ServerPlayer sp) {
+				VillageRandomEventManager.tryStartSleepInterruption(sp, sleepingPos);
+			}
+		});
+
+		ServerLifecycleEvents.SERVER_STOPPING.register(server -> {
+			ReputationManager.saveAll();
+			VillageRandomEventManager.cleanupAll();
+		});
 
 		ServerTickEvents.END_SERVER_TICK.register(server -> {
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
 				ReputationManager.tickPlayerBehavior(player);
 			}
+			VillageRandomEventManager.onServerTick(server);
 		});
 
-		// Block trading when OUTLAW; grant fair_trade points with cooldown otherwise
+		// Block trading when OUTLAW (unless personal or village truce/grace is active)
 		UseEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
 			if (world.isClientSide() || !(player instanceof ServerPlayer sp) || !(entity instanceof Villager)) {
 				return InteractionResult.PASS;
 			}
 			PlayerReputationState st = ReputationManager.get(sp.getUUID());
-			if (ReputationTier.fromScore(st.honorScore) == ReputationTier.OUTLAW && world.getGameTime() >= st.truceUntilTick) {
-				if (world instanceof ServerLevel sl) {
-					sl.playSound(null, entity.blockPosition(), SoundEvents.VILLAGER_NO, SoundSource.NEUTRAL, 0.8f, 0.9f);
+			String vKey = VillageRandomEventManager.villageKey(sp.blockPosition());
+			boolean truce = world.getGameTime() < st.truceUntilTick
+					|| VillageRandomEventManager.isTruceOrGraceActive(vKey, world.getGameTime());
+			if (ReputationTier.fromScore(st.honorScore) == ReputationTier.OUTLAW && !truce) {
+				long nowMs = System.currentTimeMillis();
+				if (nowMs - st.lastTradeRejectMsgMs >= 1800L) {
+					st.lastTradeRejectMsgMs = nowMs;
+					if (world instanceof ServerLevel sl) {
+						sl.playSound(null, entity.blockPosition(), SoundEvents.VILLAGER_NO, SoundSource.NEUTRAL, 0.8f, 0.9f);
+					}
+					sp.displayClientMessage(Component.literal("Warga desa menolak berdagang denganmu!"), true);
 				}
-				sp.displayClientMessage(Component.literal("Villager menolak berdagang denganmu"), true);
 				return InteractionResult.FAIL;
-			}
-			ReputationConfig cfg = ReputationConfig.get();
-			long now = System.currentTimeMillis();
-			if (now - st.lastTradePointMs >= cfg.tradeCooldownSeconds * 1000L) {
-				st.lastTradePointMs = now;
-				ReputationManager.addHonor(sp, ReputationManager.randBetween(cfg.fairTradeMin, cfg.fairTradeMax), false, false, "Berdagang adil");
 			}
 			return InteractionResult.PASS;
 		});
@@ -99,17 +122,37 @@ public class HonorMod implements ModInitializer {
 			ReputationConfig cfg = ReputationConfig.get();
 			long now = System.currentTimeMillis();
 
-			if (entity instanceof IronGolem && world instanceof ServerLevel sl) {
+			if (entity instanceof IronGolem golem && world instanceof ServerLevel sl) {
+				ReputationTier tier = ReputationTier.fromScore(st.honorScore);
+				String vKey = VillageRandomEventManager.villageKey(sp.blockPosition());
+				boolean protectedTier = tier == ReputationTier.NEUTRAL
+						|| tier == ReputationTier.RESPECTED
+						|| tier == ReputationTier.HERO
+						|| VillageRandomEventManager.isTruceOrGraceActive(vKey, world.getGameTime());
 				boolean monsterNearby = !sl.getEntitiesOfClass(Monster.class, entity.getBoundingBox().inflate(8.0), m -> m.isAlive()).isEmpty();
+				if (protectedTier) {
+					golem.setTarget(null);
+					golem.setLastHurtByMob(null);
+					golem.setPersistentAngerTarget(null);
+					golem.stopBeingAngry();
+					// Small cooldown-gated penalty; skip if accidental sweep hit while fighting monsters nearby
+					if (!monsterNearby && now - st.lastGolemHitMs > 2000L) {
+						st.lastGolemHitMs = now;
+						ReputationManager.addHonor(sp, -2, true, false, "Menyerang Iron Golem tidak sengaja");
+					} else {
+						st.lastGolemHitMs = now;
+					}
+					return InteractionResult.PASS;
+				}
 				if (monsterNearby && now - st.lastGolemHitMs > 2000L) {
-					st.lastGolemHitMs = now; // Ignore first accidental sweep hit during defense
+					st.lastGolemHitMs = now;
 					return InteractionResult.PASS;
 				}
 				st.lastGolemHitMs = now;
 				return InteractionResult.PASS;
 			}
 
-			if (!(entity instanceof Villager)) {
+			if (!(entity instanceof Villager) || sp.isCreative() || sp.isSpectator()) {
 				return InteractionResult.PASS;
 			}
 			if (now - st.lastVillagerHitMs < cfg.sweepAttackGraceSeconds * 1000L) {
@@ -126,9 +169,10 @@ public class HonorMod implements ModInitializer {
 			return InteractionResult.PASS;
 		});
 
-		// Kill events: hostile near village (+ with diminishing returns), iron golem (-20), villager (-25..-35)
+		// Kill events: track village random event kills + honor updates
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
 			if (!(entity.level() instanceof ServerLevel sl)) return;
+			VillageRandomEventManager.onEntityDeath(sl, entity, source);
 			if (!(source.getEntity() instanceof ServerPlayer sp)) return;
 			ReputationConfig cfg = ReputationConfig.get();
 
@@ -140,10 +184,54 @@ public class HonorMod implements ModInitializer {
 				PlayerReputationState st = ReputationManager.get(sp.getUUID());
 				int pts = ReputationManager.applyHostileKillDiminishing(st, ReputationManager.randBetween(cfg.killHostileMin, cfg.killHostileMax));
 				ReputationManager.addHonor(sp, pts, false, false, "Membasmi monster di desa");
+				ReputationManager.tryDropDefenseGift(sl, sp, entity.blockPosition());
 			}
 		});
 
-		// Block break checks (beds exempt; house blocks/crops require awake villager witness with line-of-sight)
+		// Replant crop in village farmland (+1 Honor, cooldown + daily cap + anti-same-pos)
+		UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
+			if (world.isClientSide() || !(player instanceof ServerPlayer sp) || !(world instanceof ServerLevel sl)) {
+				return InteractionResult.PASS;
+			}
+			if (hitResult.getDirection() != Direction.UP) return InteractionResult.PASS;
+			ItemStack held = sp.getItemInHand(hand);
+			if (!isCropSeed(held)) return InteractionResult.PASS;
+			BlockPos farmlandPos = hitResult.getBlockPos();
+			if (!sl.getBlockState(farmlandPos).is(Blocks.FARMLAND)) return InteractionResult.PASS;
+			BlockPos cropPos = farmlandPos.above();
+			if (!sl.getBlockState(cropPos).isAir()) return InteractionResult.PASS;
+			if (!ReputationManager.hasVillagerWitness(sl, farmlandPos)) return InteractionResult.PASS;
+
+			long posLong = cropPos.asLong();
+			long nowMs = System.currentTimeMillis();
+			long day = sl.getDayTime() / 24000L;
+			PlayerReputationState st = ReputationManager.get(sp.getUUID());
+			if (st.lastReplantDay != day) {
+				st.lastReplantDay = day;
+				st.replantCountToday = 0;
+			}
+			ReputationConfig cfg = ReputationConfig.get();
+			long cdMs = cfg.replantCooldownSeconds * 1000L;
+			if (nowMs - st.lastReplantMs < cdMs || st.replantCountToday >= cfg.replantDailyCap || st.lastReplantPosLong == posLong) {
+				return InteractionResult.PASS;
+			}
+			sl.getServer().execute(() -> {
+				if (!sl.getBlockState(cropPos).isAir()) {
+					PlayerReputationState cur = ReputationManager.get(sp.getUUID());
+					long t = System.currentTimeMillis();
+					if (t - cur.lastReplantMs < cdMs || cur.replantCountToday >= cfg.replantDailyCap || cur.lastReplantPosLong == posLong) {
+						return;
+					}
+					cur.lastReplantMs = t;
+					cur.replantCountToday++;
+					cur.lastReplantPosLong = posLong;
+					ReputationManager.addHonor(sp, cfg.replantCropPoints, false, false, "Menanam ulang kebun desa");
+				}
+			});
+			return InteractionResult.PASS;
+		});
+
+		// Block break checks (beds exempt; house blocks/crops require awake villager witness with line-of-sight; loot_chest has no penalty)
 		PlayerBlockBreakEvents.AFTER.register((world, player, pos, state, blockEntity) -> {
 			if (world.isClientSide() || !(player instanceof ServerPlayer sp) || !(world instanceof ServerLevel sl)) return;
 			if (state.getBlock() instanceof BedBlock) return;
@@ -161,24 +249,24 @@ public class HonorMod implements ModInitializer {
 			}
 		});
 
-		// Single unified command: /honor -> opens full RDR2 UI (info, bounty, leaderboard, HUD toggle)
+		// Single unified command: /honor -> opens Honor UI (profile, bounty, theme & layout settings)
 		CommandRegistrationCallback.EVENT.register((dispatcher, registryAccess, environment) -> {
 			dispatcher.register(Commands.literal("honor")
 					.executes(ctx -> {
 						ServerPlayer sp = ctx.getSource().getPlayerOrException();
 						ReputationManager.sync(sp, 0);
-						var server = ctx.getSource().getServer();
-						List<Map.Entry<UUID, Integer>> top = ReputationManager.getTopScores(8);
-						StringBuilder sb = new StringBuilder();
-						for (var entry : top) {
-							if (!sb.isEmpty()) sb.append('|');
-							var online = server.getPlayerList().getPlayer(entry.getKey());
-							String name = online != null ? online.getName().getString() : entry.getKey().toString().substring(0, 8);
-							sb.append(name).append(':').append(entry.getValue());
-						}
-						ServerPlayNetworking.send(sp, new HonorNetworking.OpenScreenPayload(sb.toString()));
+						ServerPlayNetworking.send(sp, new HonorNetworking.OpenScreenPayload(""));
 						return 1;
 					}));
 		});
+	}
+
+	private static boolean isCropSeed(ItemStack stack) {
+		return stack.is(Items.WHEAT_SEEDS)
+				|| stack.is(Items.CARROT)
+				|| stack.is(Items.POTATO)
+				|| stack.is(Items.BEETROOT_SEEDS)
+				|| stack.is(Items.TORCHFLOWER_SEEDS)
+				|| stack.is(Items.PITCHER_POD);
 	}
 }

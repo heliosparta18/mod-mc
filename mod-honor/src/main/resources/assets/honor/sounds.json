@@ -1,0 +1,32 @@
+{
+  "ui_banner_shine": {
+    "sounds": [
+      { "name": "honor:ui_banner_shine", "stream": false }
+    ]
+  },
+  "event_ambience": {
+    "sounds": [
+      { "name": "honor:event_ambience", "stream": true }
+    ]
+  },
+  "notif_low_honor": {
+    "sounds": [
+      { "name": "honor:notif_low_honor", "stream": false }
+    ]
+  },
+  "notif_high_honor": {
+    "sounds": [
+      { "name": "honor:notif_high_honor", "stream": false }
+    ]
+  },
+  "notif_neutral": {
+    "sounds": [
+      { "name": "honor:notif_neutral", "stream": false }
+    ]
+  },
+  "notif_war_event": {
+    "sounds": [
+      { "name": "honor:notif_war_event", "stream": false }
+    ]
+  }
+}

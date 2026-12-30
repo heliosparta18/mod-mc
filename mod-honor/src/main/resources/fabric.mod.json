@@ -18,6 +18,7 @@
 		]
 	},
 	"mixins": [
+		"honor.mixins.json",
 		{
 			"config": "honor.client.mixins.json",
 			"environment": "client"

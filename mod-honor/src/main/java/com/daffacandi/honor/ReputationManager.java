@@ -12,6 +12,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.animal.feline.Cat;
@@ -26,6 +27,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -33,19 +35,56 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 public final class ReputationManager {
+	private static final int MAX_ACTIVE_ATTACKERS = 2;
+	private static final double DETECTION_RADIUS = 16.0;
+	private static final double VILLAGE_EDGE_LEASH = 10.0; // 8-12 blocks past village POI edge
+	private static final long OUTLAW_ATTACK_COOLDOWN_MS = 900L; // ~18 ticks (16-20 tick range)
+	private static final long DISTRUSTED_ATTACK_COOLDOWN_MS = 1350L; // ~27 ticks (24-30 tick range)
+	private static final long VILLAGER_DEAGGRO_COOLDOWN_MS = 4000L; // 4s cooldown (3-5s range)
+	private static final long VILLAGE_CACHE_TTL_MS = 8000L;
+
+	public record VillageBounds(double minX, double maxX, double minZ, double maxZ,
+								double centerX, double centerZ, long updatedAtMs) {
+		public boolean isOutsideLeash(double x, double z, double leash) {
+			return x < minX - leash || x > maxX + leash || z < minZ - leash || z > maxZ + leash;
+		}
+	}
+
+	public static VillageBounds getVillageBoundsPublic(ServerLevel level, BlockPos center,
+													   List<Villager> villagers, long nowMs) {
+		return getVillageBounds(level, center, villagers, nowMs);
+	}
+
+	public static BlockPos findNearestBellPublic(ServerLevel level, BlockPos center, int radius) {
+		return findNearestBell(level, center, radius);
+	}
+
+	public static void clearAttackersForPlayer(ServerLevel level, UUID playerId) {
+		clearAttackers(level, playerId);
+	}
+
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final Path STORE_DIR = FabricLoader.getInstance().getConfigDir().resolve("honor_players");
 	private static final Map<UUID, PlayerReputationState> STATES = new ConcurrentHashMap<>();
-	private static final Map<UUID, Long> VILLAGER_REACT_MS = new ConcurrentHashMap<>();
+	private static final Map<UUID, Set<UUID>> ACTIVE_ATTACKERS = new ConcurrentHashMap<>();
+	private static final Map<UUID, Integer> ATTACKER_ENTITY_IDS = new ConcurrentHashMap<>();
+	private static final Map<String, VillageBounds> VILLAGE_EDGE_CACHE = new ConcurrentHashMap<>();
+	private static final Map<UUID, Long> VILLAGER_DEAGGRO_UNTIL_MS = new ConcurrentHashMap<>();
 	private static final Map<UUID, Long> VILLAGER_ATTACK_CD_MS = new ConcurrentHashMap<>();
 	private static final Map<UUID, Long> GOLEM_ATTACK_CD_MS = new ConcurrentHashMap<>();
+	private static final Map<String, Long> KILL_GIFT_COOLDOWN_TICK = new ConcurrentHashMap<>();
+	private static final long KILL_GIFT_COOLDOWN_TICKS = 6000L; // 5 in-game minutes
+	private static final long NEGATIVE_DECAY_TICKS = 72_000L; // 3 in-game days
 	private static final Random RNG = new Random();
 
 	private ReputationManager() {}
@@ -111,7 +150,7 @@ public final class ReputationManager {
 		if (isNegative && beforeTier == ReputationTier.HERO) {
 			delta = Math.round(rawDelta * cfg.heroNegativePenaltyMultiplier);
 		}
-		if (!isNegative && beforeTier == ReputationTier.OUTLAW && rawDelta >= 5) {
+		if (!isNegative && beforeTier == ReputationTier.OUTLAW && rawDelta >= 5 && !"Bayar tebusan".equals(reason)) {
 			delta += cfg.outlawPositiveBonus;
 		}
 
@@ -123,6 +162,9 @@ public final class ReputationManager {
 		if (isOffense) {
 			st.lastOffenseTime = nowMs;
 			st.witnessAlertUntilMs = nowMs + 3500L;
+			if (player.level() instanceof ServerLevel sl) {
+				st.lastNegativeActionOrVisitTick = sl.getGameTime();
+			}
 		} else if (actualDelta > 0 && player.level() instanceof ServerLevel sl) {
 			st.lastPositiveVillageInteractionDay = sl.getDayTime() / 24000L;
 		}
@@ -130,7 +172,7 @@ public final class ReputationManager {
 		if (actualDelta != 0 && reason != null && !reason.isEmpty()) {
 			st.pushLog(actualDelta, reason);
 			String low = reason.toLowerCase();
-			if (low.contains("zombie")) st.cureCount++;
+			if (low.contains("zombie") || low.contains("menyembuhkan")) st.cureCount++;
 			else if (low.contains("monster") || low.contains("raid")) st.defenseCount++;
 			else if (low.contains("tanaman") || low.contains("chest") || low.contains("rumah")) st.lootCount++;
 			else if (low.contains("villager") || low.contains("golem")) st.attackCount++;
@@ -158,9 +200,13 @@ public final class ReputationManager {
 	}
 
 	private static void giveMilestoneReward(ServerPlayer player, ItemStack a, ItemStack b, String msg) {
-		player.getInventory().add(a);
-		player.getInventory().add(b);
+		if (!player.getInventory().add(a)) player.drop(a, false);
+		if (!player.getInventory().add(b)) player.drop(b, false);
 		player.sendSystemMessage(Component.literal(msg));
+		ServerPlayNetworking.send(player, new HonorNetworking.HonorToastPayload(
+				(byte) 2, (byte) ReputationTier.HERO.ordinal(), "Hadiah Milestone",
+				a.getHoverName().getString() + " x" + a.getCount() + ", " + b.getHoverName().getString() + " x" + b.getCount()
+		));
 		if (player.level() instanceof ServerLevel sl) {
 			sl.playSound(null, player.blockPosition(), SoundEvents.UI_TOAST_CHALLENGE_COMPLETE, SoundSource.PLAYERS, 0.6f, 1.1f);
 		}
@@ -173,6 +219,7 @@ public final class ReputationManager {
 	public static void sync(ServerPlayer player, int delta, boolean tierChanged, boolean witnessAlert) {
 		ReputationConfig cfg = ReputationConfig.get();
 		PlayerReputationState st = get(player.getUUID());
+		st.lastName = player.getName().getString();
 		resetDailyBountyIfNeeded(player, st);
 		int remaining = Math.max(0, cfg.bountyDailyEmeraldCap - st.dailyBountyPaidToday);
 		int emeralds = countEmeralds(player);
@@ -333,10 +380,47 @@ public final class ReputationManager {
 		boolean canAggroGameMode = !player.isCreative() && !player.isSpectator();
 		long nowMs = System.currentTimeMillis();
 
-		AABB nearBox = player.getBoundingBox().inflate(12.0);
+		AABB nearBox = player.getBoundingBox().inflate(DETECTION_RADIUS);
 		List<Villager> villagers = level.getEntitiesOfClass(Villager.class, nearBox, v -> v.isAlive() && !v.isSleeping());
-		if (villagers.isEmpty()) return;
+		if (villagers.isEmpty()) {
+			clearAttackers(level, player.getUUID());
+			return;
+		}
 
+		// Feature 4: Lazy natural negative reputation decay (sleep-safe gameTime, never above Neutral)
+		if (gameTime % 1200L == 0L || st.lastNegativeActionOrVisitTick < 0L) {
+			applyLazyNegativeDecay(level, player, st, gameTime);
+		}
+		if (VILLAGER_DEAGGRO_UNTIL_MS.size() > 64) {
+			long cutoff = System.currentTimeMillis();
+			VILLAGER_DEAGGRO_UNTIL_MS.entrySet().removeIf(e -> e.getValue() < cutoff);
+		}
+		if (VILLAGER_ATTACK_CD_MS.size() > 64) {
+			long cutoff = System.currentTimeMillis() - 60_000L;
+			VILLAGER_ATTACK_CD_MS.entrySet().removeIf(e -> e.getValue() < cutoff);
+		}
+		if (GOLEM_ATTACK_CD_MS.size() > 64) {
+			long cutoff = System.currentTimeMillis() - 60_000L;
+			GOLEM_ATTACK_CD_MS.entrySet().removeIf(e -> e.getValue() < cutoff);
+		}
+		if (VILLAGE_EDGE_CACHE.size() > 64) {
+			long cutoff = System.currentTimeMillis() - VILLAGE_CACHE_TTL_MS * 4L;
+			VILLAGE_EDGE_CACHE.entrySet().removeIf(e -> e.getValue().updatedAtMs() < cutoff);
+		}
+		tier = ReputationTier.fromScore(st.honorScore);
+
+		String villageKey = VillageRandomEventManager.villageKey(player.blockPosition());
+		boolean tempTruce = VillageRandomEventManager.isTruceOrGraceActive(villageKey, gameTime);
+		// Sleep immunity & calm Iron Golems for Neutral+ / truce / grace players
+		if (inTruce || tempTruce || player.isSleeping() || tier == ReputationTier.NEUTRAL || !canAggroGameMode) {
+			clearAttackers(level, player.getUUID());
+			if (tier == ReputationTier.NEUTRAL || tier == ReputationTier.RESPECTED || tier == ReputationTier.HERO || tempTruce || inTruce) {
+				calmNearbyGolems(level, player);
+			}
+			if (player.isSleeping() || tempTruce) {
+				return;
+			}
+		}
 		if (tier == ReputationTier.OUTLAW && !inTruce) {
 			if (!canAggroGameMode) {
 				if (!st.creativeAggroNoteShown) {
@@ -345,6 +429,14 @@ public final class ReputationManager {
 				}
 				return;
 			}
+			// Outlaw village entry banner (60s cooldown per player)
+			if (nowMs - st.lastOutlawEntryBannerMs >= 60_000L) {
+				st.lastOutlawEntryBannerMs = nowMs;
+				ServerPlayNetworking.send(player, new HonorNetworking.HonorToastPayload(
+						(byte) 1, (byte) ReputationTier.OUTLAW.ordinal(), "BURONAN DESA", "WILAYAH INI MENOLAKMU"
+				));
+			}
+
 			// Outlaw village bell alarm (cooldown 75s, scan every 20 ticks)
 			if (gameTime % 20L == 0L && nowMs - st.lastBellRingMs >= 75_000L) {
 				BlockPos bell = findNearestBell(level, player.blockPosition(), 14);
@@ -381,67 +473,117 @@ public final class ReputationManager {
 				}
 			}
 
-			// Villager active chase & melee group attack (respecting flee_hostile_mob priority)
-			List<Monster> threats = level.getEntitiesOfClass(Monster.class, player.getBoundingBox().inflate(14.0), LivingEntity::isAlive);
+			// Cached village edge bounds (refreshed every 8s, never every tick)
+			VillageBounds bounds = getVillageBounds(level, player.blockPosition(), villagers, nowMs);
+			boolean outsideVillage = bounds.isOutsideLeash(player.getX(), player.getZ(), VILLAGE_EDGE_LEASH);
+
+			// Outlaw: aggressive 2 attackers, 1.5-2.0F dmg, 16-20 tick cd, 2.5 reach, faster chase, light-med knockback
+			List<Monster> threats = level.getEntitiesOfClass(Monster.class, player.getBoundingBox().inflate(DETECTION_RADIUS), LivingEntity::isAlive);
+			if (outsideVillage) {
+				deaggroAllAttackers(level, player.getUUID(), villagers, bounds, nowMs);
+				VillageRandomEventManager.startAggroCooldown(villageKey, gameTime, tier);
+				return;
+			}
+			// Aggro window (1-2 min) & per-tier cooldown (Outlaw 2 min)
+			if (VillageRandomEventManager.isAggroOnCooldown(villageKey, gameTime)) {
+				clearAttackers(level, player.getUUID());
+				return;
+			}
+			if (VillageRandomEventManager.checkAggroWindow(villageKey, gameTime, tier)) {
+				deaggroAllAttackers(level, player.getUUID(), villagers, bounds, nowMs);
+				return;
+			}
+			Set<UUID> attackers = refreshAttackers(level, player.getUUID(), villagers, player, threats, DETECTION_RADIUS, nowMs);
 			for (Villager v : villagers) {
 				double pDist = v.distanceTo(player);
-				if (pDist > 12.0) {
-					VILLAGER_REACT_MS.remove(v.getUUID());
+				if (pDist > DETECTION_RADIUS || hasCloserMonster(v, pDist, threats)) {
 					continue;
 				}
-				if (hasCloserMonster(v, pDist, threats)) {
-					continue; // Vanilla flee AI takes priority over attacking player
-				}
-				v.getLookControl().setLookAt(player, 30.0f, 30.0f);
-				long firstSeen = VILLAGER_REACT_MS.computeIfAbsent(v.getUUID(), k -> nowMs);
-				if (nowMs - firstSeen < 400L) {
-					if (gameTime % 20L == 0L) {
-						level.sendParticles(ParticleTypes.ANGRY_VILLAGER, v.getX(), v.getY() + 1.8, v.getZ(), 1, 0.2, 0.15, 0.2, 0.01);
-						level.playSound(null, v.blockPosition(), SoundEvents.VILLAGER_NO, SoundSource.NEUTRAL, 0.6f, 0.9f);
+				if (!attackers.contains(v.getUUID())) {
+					if (nowMs >= VILLAGER_DEAGGRO_UNTIL_MS.getOrDefault(v.getUUID(), 0L)) {
+						v.getLookControl().setLookAt(player, 30.0f, 30.0f);
+						handleBystanderVillager(level, v, player, 3.5);
 					}
 					continue;
 				}
-				if (pDist > 2.1) {
-					v.getNavigation().moveTo(player, 0.70);
+				v.getLookControl().setLookAt(player, 35.0f, 35.0f);
+				long lastAtk = VILLAGER_ATTACK_CD_MS.getOrDefault(v.getUUID(), 0L);
+				boolean canStrike = (nowMs - lastAtk >= OUTLAW_ATTACK_COOLDOWN_MS) && pDist <= 2.5 && v.hasLineOfSight(player);
+				if (canStrike) {
+					VILLAGER_ATTACK_CD_MS.put(v.getUUID(), nowMs);
+					performVillagerMelee(level, v, player, 1.5f + RNG.nextFloat() * 0.5f, 0.24, 0.72f, 0.85f);
+				} else if (pDist > 2.2) {
+					v.getNavigation().moveTo(player, 0.76);
 				} else {
-					long lastAtk = VILLAGER_ATTACK_CD_MS.getOrDefault(v.getUUID(), 0L);
-					if (nowMs - lastAtk >= 2000L) {
-						VILLAGER_ATTACK_CD_MS.put(v.getUUID(), nowMs);
-						performVillagerMelee(level, v, player, 3.0f + RNG.nextFloat(), 0.28, 0.7f, 0.85f);
-					}
+					// Stay engaged while on cooldown (slight orbit push instead of freezing)
+					strafeSlightly(v, player, 0.08);
 				}
 			}
 		} else if (tier == ReputationTier.DISTRUSTED && !inTruce) {
 			if (!canAggroGameMode) return;
-			// Distrusted door slam when approaching villager near an open door
 			if (gameTime % 20L == 0L && nowMs - st.lastDoorSlamMs >= 8000L) {
 				if (closeNearestOpenDoor(level, player.blockPosition(), 6)) {
 					st.lastDoorSlamMs = nowMs;
 				}
 			}
+			VillageBounds bounds = getVillageBounds(level, player.blockPosition(), villagers, nowMs);
+			boolean outsideVillage = bounds.isOutsideLeash(player.getX(), player.getZ(), VILLAGE_EDGE_LEASH);
 			List<Monster> threats = level.getEntitiesOfClass(Monster.class, player.getBoundingBox().inflate(10.0), LivingEntity::isAlive);
-			int attackers = 0;
+			if (outsideVillage) {
+				deaggroAllAttackers(level, player.getUUID(), villagers, bounds, nowMs);
+				VillageRandomEventManager.startAggroCooldown(villageKey, gameTime, tier);
+				return;
+			}
+			// Aggro window (1-2 min) & per-tier cooldown (Distrusted 4 min)
+			if (VillageRandomEventManager.isAggroOnCooldown(villageKey, gameTime)) {
+				clearAttackers(level, player.getUUID());
+				return;
+			}
+			if (VillageRandomEventManager.checkAggroWindow(villageKey, gameTime, tier)) {
+				deaggroAllAttackers(level, player.getUUID(), villagers, bounds, nowMs);
+				return;
+			}
+			// Distrusted: 2 push-away attackers, 0.5-1.0F dmg, 24-30 tick cd, 2.1 reach, normal speed, strong knockback
+			Set<UUID> attackers = refreshAttackers(level, player.getUUID(), villagers, player, threats, 6.0, nowMs);
 			for (Villager v : villagers) {
 				double pDist = v.distanceTo(player);
-				if (pDist > 4.0) continue;
-				if (hasCloserMonster(v, pDist, threats)) continue;
-				v.getLookControl().setLookAt(player, 25.0f, 25.0f);
-				if (gameTime % 40L == 0L) {
+				if (pDist > DETECTION_RADIUS || hasCloserMonster(v, pDist, threats)) {
+					continue;
+				}
+				if (gameTime % 40L == 0L && pDist <= 6.0) {
 					level.sendParticles(ParticleTypes.ANGRY_VILLAGER, v.getX(), v.getY() + 1.8, v.getZ(), 1, 0.18, 0.1, 0.18, 0.01);
 				}
-				if (attackers >= 1) continue;
-				if (pDist <= 2.2) {
-					long lastAtk = VILLAGER_ATTACK_CD_MS.getOrDefault(v.getUUID(), 0L);
-					if (nowMs - lastAtk >= 6000L && RNG.nextFloat() < 0.35f) {
-						VILLAGER_ATTACK_CD_MS.put(v.getUUID(), nowMs);
-						performVillagerMelee(level, v, player, 1.0f + RNG.nextFloat(), 0.22, 0.55f, 1.0f);
-						attackers++;
+				if (!attackers.contains(v.getUUID())) {
+					if (nowMs >= VILLAGER_DEAGGRO_UNTIL_MS.getOrDefault(v.getUUID(), 0L)) {
+						v.getLookControl().setLookAt(player, 25.0f, 25.0f);
+						handleBystanderVillager(level, v, player, 3.5);
 					}
+					continue;
+				}
+				v.getLookControl().setLookAt(player, 30.0f, 30.0f);
+				long lastAtk = VILLAGER_ATTACK_CD_MS.getOrDefault(v.getUUID(), 0L);
+				boolean canStrike = (nowMs - lastAtk >= DISTRUSTED_ATTACK_COOLDOWN_MS) && pDist <= 2.1 && v.hasLineOfSight(player);
+				if (canStrike) {
+					VILLAGER_ATTACK_CD_MS.put(v.getUUID(), nowMs);
+					performVillagerMelee(level, v, player, 0.5f + RNG.nextFloat() * 0.5f, 0.48, 0.55f, 1.0f);
+				} else if (pDist > 1.9) {
+					v.getNavigation().moveTo(player, 0.62);
+				} else {
+					strafeSlightly(v, player, 0.05);
 				}
 			}
 		} else if (tier == ReputationTier.RESPECTED || tier == ReputationTier.HERO) {
+			clearAttackers(level, player.getUUID());
 			if (gameTime % 20L != 0L) return;
 			if (tier == ReputationTier.HERO) {
+				// Soft daily villager greeting (once per in-game day)
+				if (st.lastHeroGreetDay != day) {
+					st.lastHeroGreetDay = day;
+					Villager greeter = villagers.get(0);
+					level.playSound(null, greeter.blockPosition(), SoundEvents.VILLAGER_YES, SoundSource.NEUTRAL, 0.45f, 1.05f);
+					level.sendParticles(ParticleTypes.HAPPY_VILLAGER,
+							greeter.getX(), greeter.getY() + 1.7, greeter.getZ(), 4, 0.3, 0.25, 0.3, 0.03);
+				}
 				reactCats(level, player, st, tier, nowMs);
 				for (Villager bv : villagers) {
 					if (bv.isBaby() && bv.distanceTo(player) > 2.2 && bv.distanceTo(player) <= 10.0) {
@@ -539,11 +681,340 @@ public final class ReputationManager {
 		}
 	}
 
+	private static VillageBounds getVillageBounds(ServerLevel level, BlockPos center,
+												  List<Villager> villagers, long nowMs) {
+		String key = (center.getX() >> 5) + ":" + (center.getZ() >> 5);
+		VillageBounds cached = VILLAGE_EDGE_CACHE.get(key);
+		if (cached != null && nowMs - cached.updatedAtMs() < VILLAGE_CACHE_TTL_MS) {
+			return cached;
+		}
+		double minX = Double.MAX_VALUE, maxX = -Double.MAX_VALUE;
+		double minZ = Double.MAX_VALUE, maxZ = -Double.MAX_VALUE;
+		for (Villager v : villagers) {
+			minX = Math.min(minX, v.getX());
+			maxX = Math.max(maxX, v.getX());
+			minZ = Math.min(minZ, v.getZ());
+			maxZ = Math.max(maxZ, v.getZ());
+		}
+		BlockPos bell = findNearestBell(level, center, 22);
+		if (bell != null) {
+			minX = Math.min(minX, bell.getX());
+			maxX = Math.max(maxX, bell.getX());
+			minZ = Math.min(minZ, bell.getZ());
+			maxZ = Math.max(maxZ, bell.getZ());
+		}
+		if (minX > maxX) {
+			minX = maxX = center.getX();
+			minZ = maxZ = center.getZ();
+		}
+		// Add small village perimeter tolerance around outermost villager/POI
+		double pad = 6.0;
+		VillageBounds nb = new VillageBounds(minX - pad, maxX + pad, minZ - pad, maxZ + pad,
+				(minX + maxX) * 0.5, (minZ + maxZ) * 0.5, nowMs);
+		VILLAGE_EDGE_CACHE.put(key, nb);
+		return nb;
+	}
+
+	private static Set<UUID> refreshAttackers(ServerLevel level, UUID playerId, List<Villager> villagers,
+											  ServerPlayer player, List<Monster> threats, double maxRange, long nowMs) {
+		Set<UUID> set = ACTIVE_ATTACKERS.computeIfAbsent(playerId, k -> new HashSet<>());
+		Set<UUID> eligibleIds = new HashSet<>();
+		for (Villager v : villagers) {
+			UUID id = v.getUUID();
+			if (nowMs < VILLAGER_DEAGGRO_UNTIL_MS.getOrDefault(id, 0L)) continue;
+			double d = v.distanceTo(player);
+			if (d <= maxRange && !hasCloserMonster(v, d, threats)) {
+				eligibleIds.add(id);
+			}
+		}
+		// Sync red eyes OFF for villagers removed from attacker slots
+		set.removeIf(id -> {
+			if (!eligibleIds.contains(id)) {
+				Integer eid = ATTACKER_ENTITY_IDS.remove(id);
+				if (eid != null) broadcastAggro(level, eid, player.blockPosition(), false);
+				return true;
+			}
+			return false;
+		});
+		if (set.size() < MAX_ACTIVE_ATTACKERS) {
+			villagers.stream()
+					.filter(v -> eligibleIds.contains(v.getUUID()) && !set.contains(v.getUUID()))
+					.sorted(Comparator.comparingDouble(v -> v.distanceToSqr(player)))
+					.limit(MAX_ACTIVE_ATTACKERS - set.size())
+					.forEach(v -> {
+						set.add(v.getUUID());
+						ATTACKER_ENTITY_IDS.put(v.getUUID(), v.getId());
+						broadcastAggroToTracking(v, true);
+						// Feature 1: Edge-triggered SFX + ANGRY_VILLAGER particle once on entering aggro
+						if (v.isAlive() && !v.isRemoved()) {
+							float pitch = 0.8f + RNG.nextFloat() * 0.1f;
+							level.playSound(null, v.blockPosition(), SoundEvents.VILLAGER_NO, SoundSource.NEUTRAL, 0.85f, pitch);
+							int count = 1 + RNG.nextInt(3);
+							level.sendParticles(ParticleTypes.ANGRY_VILLAGER,
+									v.getX(), v.getY() + v.getBbHeight() + 0.3, v.getZ(),
+									count, 0.22, 0.12, 0.22, 0.02);
+						}
+					});
+		}
+		return set;
+	}
+
+	private static void deaggroAllAttackers(ServerLevel level, UUID playerId, List<Villager> villagers,
+											VillageBounds bounds, long nowMs) {
+		Set<UUID> set = ACTIVE_ATTACKERS.remove(playerId);
+		if (set == null || set.isEmpty()) return;
+		for (Villager v : villagers) {
+			if (set.remove(v.getUUID())) {
+				ATTACKER_ENTITY_IDS.remove(v.getUUID());
+				VILLAGER_DEAGGRO_UNTIL_MS.put(v.getUUID(), nowMs + VILLAGER_DEAGGRO_COOLDOWN_MS);
+				v.getNavigation().moveTo(bounds.centerX(), v.getY(), bounds.centerZ(), 0.65);
+				broadcastAggroToTracking(v, false);
+			}
+		}
+		int cx = (int) Math.floor(bounds.centerX());
+		int cz = (int) Math.floor(bounds.centerZ());
+		int fallbackY = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, cx, cz);
+		BlockPos fallbackPos = new BlockPos(cx, fallbackY, cz);
+		for (UUID leftover : set) {
+			Integer eid = ATTACKER_ENTITY_IDS.remove(leftover);
+			if (eid != null) broadcastAggro(level, eid, fallbackPos, false);
+		}
+	}
+
+	private static void clearAttackers(ServerLevel level, UUID playerId) {
+		Set<UUID> set = ACTIVE_ATTACKERS.remove(playerId);
+		if (set == null || set.isEmpty()) return;
+		ServerPlayer sp = level.getServer().getPlayerList().getPlayer(playerId);
+		for (UUID id : set) {
+			Integer eid = ATTACKER_ENTITY_IDS.remove(id);
+			if (eid != null) {
+				var ent = level.getEntity(eid);
+				if (ent instanceof Villager v) {
+					broadcastAggroToTracking(v, false);
+				} else if (sp != null) {
+					ServerPlayNetworking.send(sp, new HonorNetworking.VillagerAggroPayload(eid, false));
+				}
+			}
+		}
+	}
+
+	private static void broadcastAggroToTracking(Villager v, boolean attacking) {
+		HonorNetworking.VillagerAggroPayload pkt = new HonorNetworking.VillagerAggroPayload(v.getId(), attacking);
+		for (ServerPlayer watcher : PlayerLookup.tracking(v)) {
+			ServerPlayNetworking.send(watcher, pkt);
+		}
+	}
+
+	private static void broadcastAggro(ServerLevel level, int entityId, BlockPos near, boolean attacking) {
+		HonorNetworking.VillagerAggroPayload pkt = new HonorNetworking.VillagerAggroPayload(entityId, attacking);
+		for (ServerPlayer p : level.players()) {
+			if (p.blockPosition().closerThan(near, 64.0)) {
+				ServerPlayNetworking.send(p, pkt);
+			}
+		}
+	}
+
+	private static void strafeSlightly(Villager v, ServerPlayer player, double strength) {
+		Vec3 to = player.position().subtract(v.position());
+		if (to.lengthSqr() < 0.0001) return;
+		to = to.normalize();
+		double sign = ((v.getId() & 1) == 0) ? 1.0 : -1.0;
+		v.push(-to.z * strength * sign, 0.0, to.x * strength * sign);
+		v.hurtMarked = true;
+	}
+
+	private static void handleBystanderVillager(ServerLevel level, Villager v, ServerPlayer player, double safeDist) {
+		v.getNavigation().stop();
+		double distSq = v.distanceToSqr(player);
+		if (distSq > safeDist * safeDist || !v.hasLineOfSight(player)) {
+			return;
+		}
+		double dx = v.getX() - player.getX();
+		double dz = v.getZ() - player.getZ();
+		double len = Math.sqrt(dx * dx + dz * dz);
+		if (len < 0.001) return;
+		double nx = dx / len;
+		double nz = dz / len;
+		// Check 1.5 blocks behind before backing away (avoid cliffs, lava, deep water, walls)
+		BlockPos targetPos = BlockPos.containing(v.getX() + nx * 1.5, v.getY(), v.getZ() + nz * 1.5);
+		if (!isSafeRetreatPos(level, targetPos)) {
+			return;
+		}
+		v.push(nx * 0.12, 0.0, nz * 0.12);
+		v.hurtMarked = true;
+	}
+
+	private static boolean isSafeRetreatPos(ServerLevel level, BlockPos foot) {
+		BlockPos head = foot.above();
+		BlockState footState = level.getBlockState(foot);
+		BlockState headState = level.getBlockState(head);
+		if (footState.blocksMotion() || headState.blocksMotion()) return false;
+		if (footState.getFluidState().is(FluidTags.LAVA)) return false;
+		// Avoid deep water (>= 2 blocks deep)
+		if (footState.getFluidState().is(FluidTags.WATER) && level.getBlockState(foot.below()).getFluidState().is(FluidTags.WATER)) {
+			return false;
+		}
+		// Require solid ground within 2 blocks down (no cliff/deep hole)
+		BlockPos g1 = foot.below();
+		BlockPos g2 = g1.below();
+		BlockState g1State = level.getBlockState(g1);
+		if (g1State.getFluidState().is(FluidTags.LAVA)) return false;
+		return g1State.blocksMotion() || level.getBlockState(g2).blocksMotion();
+	}
+
+	private static void applyLazyNegativeDecay(ServerLevel level, ServerPlayer player,
+											   PlayerReputationState st, long worldTime) {
+		if (st.lastNegativeActionOrVisitTick < 0L) {
+			st.lastNegativeActionOrVisitTick = worldTime;
+			save(player.getUUID());
+			return;
+		}
+		long elapsed = Math.max(0L, worldTime - st.lastNegativeActionOrVisitTick);
+		if (elapsed >= NEGATIVE_DECAY_TICKS && st.honorScore <= -15) {
+			int steps = (int) Math.min(2L, elapsed / NEGATIVE_DECAY_TICKS);
+			int newScore = st.honorScore;
+			for (int i = 0; i < steps; i++) {
+				if (newScore <= -50) newScore = -30;      // Outlaw -> Distrusted
+				else if (newScore <= -15) newScore = 0;   // Distrusted -> Neutral
+			}
+			int delta = newScore - st.honorScore;
+			if (delta > 0) {
+				st.honorScore = newScore;
+				st.pushLog(delta, "Reputasi membaik alami");
+				st.lastNegativeActionOrVisitTick = worldTime;
+				save(player.getUUID());
+				sync(player, delta, true, false);
+				return;
+			}
+		}
+	}
+
+	/**
+	 * Feature 3: Small thank-you gift (~35% chance) when a high-reputation player kills
+	 * a hostile mob inside a village near an adult awake villager. 5-min cooldown per village.
+	 */
+	public static void onCureZombieVillager(ServerLevel level, UUID starterId) {
+		if (starterId == null) return;
+		ReputationConfig cfg = ReputationConfig.get();
+		int pts = cfg.cureZombieVillagerPoints;
+		ServerPlayer sp = level.getServer().getPlayerList().getPlayer(starterId);
+		if (sp != null) {
+			addHonor(sp, pts, false, false, "Menyembuhkan warga desa");
+			return;
+		}
+		// Offline fallback: safely update state file without NPE
+		PlayerReputationState st = get(starterId);
+		ReputationTier before = ReputationTier.fromScore(st.honorScore);
+		int delta = pts + (before == ReputationTier.OUTLAW ? cfg.outlawPositiveBonus : 0);
+		int oldScore = st.honorScore;
+		st.honorScore = Math.max(cfg.minScore, Math.min(cfg.maxScore, st.honorScore + delta));
+		int actual = st.honorScore - oldScore;
+		if (actual != 0) {
+			st.pushLog(actual, "Menyembuhkan warga desa");
+			st.cureCount++;
+		}
+		if (st.honorScore > st.highestScore) st.highestScore = st.honorScore;
+		save(starterId);
+	}
+
+	public static void onWinRaid(ServerLevel level, Set<UUID> heroes) {
+		if (heroes == null || heroes.isEmpty()) return;
+		int pts = ReputationConfig.get().winRaidPoints;
+		for (UUID id : heroes) {
+			ServerPlayer sp = level.getServer().getPlayerList().getPlayer(id);
+			if (sp != null) {
+				addHonor(sp, pts, false, false, "Memenangkan raid desa");
+			}
+		}
+	}
+
+	public static void tryDropDefenseGift(ServerLevel level, ServerPlayer player, BlockPos mobPos) {
+		PlayerReputationState st = get(player.getUUID());
+		ReputationTier tier = ReputationTier.fromScore(st.honorScore);
+		if (tier != ReputationTier.RESPECTED && tier != ReputationTier.HERO) {
+			return;
+		}
+		List<Villager> adults = level.getEntitiesOfClass(
+				Villager.class, new AABB(mobPos).inflate(10.0),
+				v -> v.isAlive() && !v.isBaby() && !v.isSleeping()
+		);
+		if (adults.isEmpty()) return;
+
+		String villageKey = (mobPos.getX() >> 5) + ":" + (mobPos.getZ() >> 5);
+		String cdKey = player.getUUID() + "@" + villageKey;
+		long worldTime = level.getGameTime();
+		if (KILL_GIFT_COOLDOWN_TICK.size() > 64) {
+			KILL_GIFT_COOLDOWN_TICK.entrySet().removeIf(e -> worldTime - e.getValue() >= KILL_GIFT_COOLDOWN_TICKS);
+		}
+		long lastTick = KILL_GIFT_COOLDOWN_TICK.getOrDefault(cdKey, -KILL_GIFT_COOLDOWN_TICKS);
+		if (worldTime - lastTick < KILL_GIFT_COOLDOWN_TICKS) {
+			return;
+		}
+		if (RNG.nextFloat() >= 0.35f) {
+			return;
+		}
+		KILL_GIFT_COOLDOWN_TICK.put(cdKey, worldTime);
+		Villager v = adults.get(0);
+		int roll = RNG.nextInt(3);
+		ItemStack gift = switch (roll) {
+			case 0 -> new ItemStack(Items.BREAD, 1 + RNG.nextInt(2));
+			case 1 -> new ItemStack(Items.APPLE, 1);
+			default -> new ItemStack(Items.WHEAT_SEEDS, 1 + RNG.nextInt(3));
+		};
+		dropGift(level, v, player, gift);
+		ServerPlayNetworking.send(player, new HonorNetworking.HonorToastPayload(
+				(byte) 2, (byte) tier.ordinal(), "Hadiah Desa",
+				gift.getHoverName().getString() + " x" + gift.getCount()
+		));
+		level.playSound(null, v.blockPosition(), SoundEvents.VILLAGER_YES, SoundSource.NEUTRAL, 0.45f, 1.1f);
+		level.sendParticles(ParticleTypes.HAPPY_VILLAGER, v.getX(), v.getY() + 1.6, v.getZ(), 2, 0.25, 0.2, 0.25, 0.02);
+	}
+
 	private static boolean hasCloserMonster(Villager v, double playerDist, List<Monster> threats) {
 		for (Monster m : threats) {
 			if (v.distanceTo(m) < playerDist) return true;
 		}
 		return false;
+	}
+
+	/**
+	 * Single source of truth for villager trade pricing per Honor tier.
+	 * Resets vanilla gossip / Hero of the Village diff first so Neutral is always 0%
+	 * and discounts/markups never stack when reopening the trade screen.
+	 */
+	public static void applyHonorTradePricing(Villager villager, ServerPlayer player) {
+		ReputationTier tier = ReputationTier.fromScore(get(player.getUUID()).honorScore);
+		for (var offer : villager.getOffers()) {
+			offer.resetSpecialPriceDiff();
+			if (tier == ReputationTier.NEUTRAL) {
+				continue; // Exact 0% diff: no green/red strikethrough
+			}
+			var base = offer.getBaseCostA();
+			int baseCount = base.getCount();
+			int maxCount = Math.max(1, base.getMaxStackSize());
+			if (baseCount <= 0) continue;
+
+			int rawDiff = switch (tier) {
+				case OUTLAW, DISTRUSTED -> Math.max(1, Math.round(baseCount * 0.30f));
+				case RESPECTED -> baseCount >= 2 ? -Math.max(1, Math.round(baseCount * 0.15f)) : 0;
+				case HERO -> baseCount >= 2 ? -Math.max(1, Math.round(baseCount * 0.35f)) : 0;
+				default -> 0;
+			};
+			int finalCount = Math.max(1, Math.min(maxCount, baseCount + rawDiff));
+			offer.setSpecialPriceDiff(finalCount - baseCount);
+		}
+	}
+
+	private static void calmNearbyGolems(ServerLevel level, ServerPlayer player) {
+		List<IronGolem> golems = level.getEntitiesOfClass(IronGolem.class, player.getBoundingBox().inflate(18.0), LivingEntity::isAlive);
+		for (IronGolem g : golems) {
+			if (g.getTarget() == player || g.getLastHurtByMob() == player || player.getUUID().equals(g.getPersistentAngerTarget() != null ? g.getPersistentAngerTarget().getUUID() : null)) {
+				g.setTarget(null);
+				g.setLastHurtByMob(null);
+				g.setPersistentAngerTarget(null);
+				g.stopBeingAngry();
+			}
+		}
 	}
 
 	private static void knockAway(LivingEntity from, LivingEntity target, double strength) {
