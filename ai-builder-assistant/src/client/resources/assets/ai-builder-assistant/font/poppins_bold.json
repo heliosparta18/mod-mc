@@ -1,0 +1,11 @@
+{
+  "providers": [
+    {
+      "type": "ttf",
+      "file": "ai-builder-assistant:poppins_semibold.ttf",
+      "shift": [0.0, 0.5],
+      "size": 11.0,
+      "oversample": 5.0
+    }
+  ]
+}

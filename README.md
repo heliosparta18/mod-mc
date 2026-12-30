@@ -52,7 +52,7 @@ Modul pemutar musik mini bawaan yang terintegrasi langsung di dalam game.
 Modul ini mengubah cara *villager* memperlakukan pemain agar dunia terasa lebih hidup—terinspirasi dari sistem kehormatan (*honor/reputation*) di *Red Dead Redemption*.
 - **Interaksi Berdampak:** Setiap tindakanmu di sekitar desa memengaruhi nilai reputasi.
 - **Reputasi Baik:** Jika kamu rajin membantu, berdagang secara wajar, atau melindungi desa dari ancaman, *villager* akan merespons positif dan memberikan keuntungan atau hadiah tambahan.
-- **Reputasi Buruk:** Sebaliknya, jika kamu sering merusak desa atau bertindak agresif terhadap *villager*, reputasi akan turun drastis hingga *villager* bersikap dingin atau memusuhimu.
+- **Reputasi Buruk:** Sebaliknya, jika kamu sering merusak desa atau bertindak agresif terhadap *villager*, reputasi akan turun drastis hingga *villager* bersikap dingin atau memusuhimu.!
 
 ### 5. Streamer Live Chat Panel
 Dirancang khusus untuk kreator konten dan streamer (terutama yang bermain hanya dengan satu monitor).

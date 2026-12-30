@@ -9,6 +9,8 @@ import org.spongepowered.asm.mixin.Unique;
 public class VillagerRenderStateMixin implements VillagerSwingState {
 	@Unique
 	private float honor$swingProgress = 0.0f;
+	@Unique
+	private float honor$eyeAlpha = 0.0f;
 
 	@Override
 	public float honor$getSwingProgress() {
@@ -18,5 +20,15 @@ public class VillagerRenderStateMixin implements VillagerSwingState {
 	@Override
 	public void honor$setSwingProgress(float progress) {
 		this.honor$swingProgress = progress;
+	}
+
+	@Override
+	public float honor$getEyeAlpha() {
+		return this.honor$eyeAlpha;
+	}
+
+	@Override
+	public void honor$setEyeAlpha(float alpha) {
+		this.honor$eyeAlpha = alpha;
 	}
 }

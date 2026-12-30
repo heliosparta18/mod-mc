@@ -14,6 +14,12 @@ import com.aibuilder.hud.MiningHudOverlay;
 import com.aibuilder.hud.UiSounds;
 import com.aibuilder.render.HologramRenderer;
 import com.aibuilder.render.OreScanner;
+import com.aibuilder.render.hologram.EasyPlaceHandler;
+import com.aibuilder.render.hologram.LayerRange;
+import com.aibuilder.render.hologram.LitematicFormatIO;
+import com.aibuilder.render.hologram.SchematicWorldRenderer;
+import com.aibuilder.ui.AiBuilderScreen;
+import com.mojang.brigadier.arguments.FloatArgumentType;
 import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.StringArgumentType;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
@@ -54,17 +60,17 @@ public final class AiCommands {
 					}))
 					.then(ClientCommandManager.literal("panel").executes(ctx -> {
 						Minecraft mc = Minecraft.getInstance();
-						mc.execute(() -> mc.setScreen(new ClarityDashboardScreen(ClarityDashboardScreen.Section.CHAT)));
+						mc.execute(() -> mc.setScreen(new AiBuilderScreen(AiBuilderScreen.Tab.CHAT)));
 						return 1;
 					}))
 					.then(ClientCommandManager.literal("settings").executes(ctx -> {
 						Minecraft mc = Minecraft.getInstance();
-						mc.execute(() -> mc.setScreen(new ClarityDashboardScreen(ClarityDashboardScreen.Section.SETTINGS)));
+						mc.execute(() -> mc.setScreen(new AiBuilderScreen(AiBuilderScreen.Tab.PREFS)));
 						return 1;
 					}))
 					.then(ClientCommandManager.literal("blueprint").executes(ctx -> {
 						Minecraft mc = Minecraft.getInstance();
-						mc.execute(() -> mc.setScreen(new ClarityDashboardScreen(ClarityDashboardScreen.Section.BLUEPRINT)));
+						mc.execute(() -> mc.setScreen(new AiBuilderScreen(AiBuilderScreen.Tab.BUILD, AiBuilderScreen.BuildSub.HOLO)));
 						return 1;
 					}))
 					.then(ClientCommandManager.literal("finder").executes(ctx -> {
@@ -207,6 +213,11 @@ public final class AiCommands {
 			);
 
 			dispatcher.register(ClientCommandManager.literal("aibuild")
+					.then(ClientCommandManager.literal("ui").executes(ctx -> {
+						Minecraft mc = Minecraft.getInstance();
+						mc.execute(() -> mc.setScreen(new AiBuilderScreen()));
+						return 1;
+					}))
 					.then(ClientCommandManager.literal("list").executes(ctx -> {
 						if (!checkSingleplayer(ctx.getSource())) return 0;
 						List<String> names = BlueprintManager.listNames();
@@ -291,6 +302,186 @@ public final class AiCommands {
 						}
 						return 1;
 					}))
+					.then(ClientCommandManager.literal("holo")
+							.then(ClientCommandManager.literal("toggle").executes(ctx -> {
+								if (!checkSingleplayer(ctx.getSource())) return 0;
+								boolean vis = BlueprintManager.toggleVisible();
+								ctx.getSource().sendFeedback(Component.literal("§a[Holo] Tampilan: §f" + (vis ? "ON" : "OFF")));
+								return 1;
+							}))
+							.then(ClientCommandManager.literal("layer")
+									.then(ClientCommandManager.literal("all").executes(ctx -> {
+										if (!checkSingleplayer(ctx.getSource())) return 0;
+										SchematicWorldRenderer.setLayerOverride(LayerRange.Mode.ALL, 0);
+										ctx.getSource().sendFeedback(Component.literal("§a[Holo] Layer: §fALL"));
+										return 1;
+									}))
+									.then(ClientCommandManager.literal("single")
+											.then(ClientCommandManager.argument("y", IntegerArgumentType.integer(0, 64)).executes(ctx -> {
+												if (!checkSingleplayer(ctx.getSource())) return 0;
+												int y = IntegerArgumentType.getInteger(ctx, "y");
+												SchematicWorldRenderer.setLayerOverride(LayerRange.Mode.SINGLE_LAYER, y);
+												ctx.getSource().sendFeedback(Component.literal("§a[Holo] Layer: §fSINGLE Y=" + y));
+												return 1;
+											})))
+									.then(ClientCommandManager.literal("below")
+											.then(ClientCommandManager.argument("y", IntegerArgumentType.integer(0, 64)).executes(ctx -> {
+												if (!checkSingleplayer(ctx.getSource())) return 0;
+												int y = IntegerArgumentType.getInteger(ctx, "y");
+												SchematicWorldRenderer.setLayerOverride(LayerRange.Mode.ALL_BELOW, y);
+												ctx.getSource().sendFeedback(Component.literal("§a[Holo] Layer: §fBELOW Y=" + y));
+												return 1;
+											})))
+									.then(ClientCommandManager.literal("above")
+											.then(ClientCommandManager.argument("y", IntegerArgumentType.integer(0, 64)).executes(ctx -> {
+												if (!checkSingleplayer(ctx.getSource())) return 0;
+												int y = IntegerArgumentType.getInteger(ctx, "y");
+												SchematicWorldRenderer.setLayerOverride(LayerRange.Mode.ALL_ABOVE, y);
+												ctx.getSource().sendFeedback(Component.literal("§a[Holo] Layer: §fABOVE Y=" + y));
+												return 1;
+											}))))
+							.then(ClientCommandManager.literal("rotate").executes(ctx -> {
+								if (!checkSingleplayer(ctx.getSource())) return 0;
+								int rot = BlueprintManager.rotate90();
+								ctx.getSource().sendFeedback(Component.literal("§a[Holo] Rotasi: §f" + rot + "°"));
+								return 1;
+							}))
+							.then(ClientCommandManager.literal("mirror").executes(ctx -> {
+								if (!checkSingleplayer(ctx.getSource())) return 0;
+								boolean m = BlueprintManager.toggleMirror();
+								ctx.getSource().sendFeedback(Component.literal("§a[Holo] Mirror: §f" + (m ? "LEFT_RIGHT" : "NONE")));
+								return 1;
+							}))
+							.then(ClientCommandManager.literal("here").executes(ctx -> {
+								if (!checkSingleplayer(ctx.getSource())) return 0;
+								BlockPos anchor = computeFrontAnchor();
+								BlueprintManager.setAnchor(anchor);
+								ctx.getSource().sendFeedback(Component.literal("§a[Holo] Anchor dipindah ke §f" + anchor.toShortString()));
+								return 1;
+							}))
+							.then(ClientCommandManager.literal("move")
+									.then(ClientCommandManager.argument("x", StringArgumentType.word())
+											.then(ClientCommandManager.argument("y", StringArgumentType.word())
+													.then(ClientCommandManager.argument("z", StringArgumentType.word()).executes(ctx -> {
+														if (!checkSingleplayer(ctx.getSource())) return 0;
+														BlockPos cur = BlueprintManager.getAnchor();
+														try {
+															int nx = parseCoord(StringArgumentType.getString(ctx, "x"), cur.getX());
+															int ny = parseCoord(StringArgumentType.getString(ctx, "y"), cur.getY());
+															int nz = parseCoord(StringArgumentType.getString(ctx, "z"), cur.getZ());
+															BlockPos next = new BlockPos(nx, ny, nz);
+															BlueprintManager.setAnchor(next);
+															ctx.getSource().sendFeedback(Component.literal("§a[Holo] Anchor: §f" + next.toShortString()));
+															return 1;
+														} catch (NumberFormatException e) {
+															ctx.getSource().sendError(Component.literal("Format koordinat tidak valid."));
+															return 0;
+														}
+													})))))
+							.then(ClientCommandManager.literal("alpha")
+									.then(ClientCommandManager.argument("val", FloatArgumentType.floatArg(0.1f, 1.0f)).executes(ctx -> {
+										if (!checkSingleplayer(ctx.getSource())) return 0;
+										float v = FloatArgumentType.getFloat(ctx, "val");
+										SchematicWorldRenderer.setGhostAlpha(v);
+										ctx.getSource().sendFeedback(Component.literal("§a[Holo] Alpha: §f" + String.format("%.2f", v)));
+										return 1;
+									})))
+							.then(ClientCommandManager.literal("verifier")
+									.then(ClientCommandManager.literal("on").executes(ctx -> {
+										SchematicWorldRenderer.setVerifierEnabled(true);
+										ctx.getSource().sendFeedback(Component.literal("§a[Holo] Verifier: §fON"));
+										return 1;
+									}))
+									.then(ClientCommandManager.literal("off").executes(ctx -> {
+										SchematicWorldRenderer.setVerifierEnabled(false);
+										ctx.getSource().sendFeedback(Component.literal("§e[Holo] Verifier: §fOFF"));
+										return 1;
+									})))
+							.then(ClientCommandManager.literal("extra")
+									.then(ClientCommandManager.literal("on").executes(ctx -> {
+										SchematicWorldRenderer.setShowExtraBlocks(true);
+										ctx.getSource().sendFeedback(Component.literal("§a[Holo] Extra Block Overlay: §fON"));
+										return 1;
+									}))
+									.then(ClientCommandManager.literal("off").executes(ctx -> {
+										SchematicWorldRenderer.setShowExtraBlocks(false);
+										ctx.getSource().sendFeedback(Component.literal("§e[Holo] Extra Block Overlay: §fOFF"));
+										return 1;
+									})))
+							.then(ClientCommandManager.literal("innersides")
+									.then(ClientCommandManager.literal("on").executes(ctx -> {
+										SchematicWorldRenderer.setTranslucentInnerSides(true);
+										ctx.getSource().sendFeedback(Component.literal("§a[Holo] Translucent Inner Sides: §fON"));
+										return 1;
+									}))
+									.then(ClientCommandManager.literal("off").executes(ctx -> {
+										SchematicWorldRenderer.setTranslucentInnerSides(false);
+										ctx.getSource().sendFeedback(Component.literal("§e[Holo] Translucent Inner Sides: §fOFF"));
+										return 1;
+									})))
+							.then(ClientCommandManager.literal("easyplace")
+									.then(ClientCommandManager.literal("on").executes(ctx -> {
+										EasyPlaceHandler.setEnabled(true);
+										ctx.getSource().sendFeedback(Component.literal("§a[Holo] Easy Place Mode: §fON"));
+										return 1;
+									}))
+									.then(ClientCommandManager.literal("off").executes(ctx -> {
+										EasyPlaceHandler.setEnabled(false);
+										ctx.getSource().sendFeedback(Component.literal("§e[Holo] Easy Place Mode: §fOFF"));
+										return 1;
+									})))
+							.then(ClientCommandManager.literal("verify").executes(ctx -> {
+								var s = SchematicWorldRenderer.getVerifierSummary();
+								int total = s.matched() + s.missing() + s.wrongState() + s.wrongBlock();
+								int pct = total > 0 ? Math.round((s.matched() * 100.0f) / total) : 0;
+								ctx.getSource().sendFeedback(Component.literal(
+										"§b[Holo Verifier] §aMatch: " + s.matched() + " (" + pct + "%)"
+												+ " §7| §bMissing: " + s.missing()
+												+ " §7| §6WrongState: " + s.wrongState()
+												+ " §7| §cWrongBlock: " + s.wrongBlock()
+												+ " §7| §eExtra: " + s.extra()));
+								return 1;
+							}))
+							.then(ClientCommandManager.literal("export")
+									.then(ClientCommandManager.argument("nama", StringArgumentType.word()).executes(ctx -> {
+										Blueprint bp = BlueprintManager.getActive();
+										if (bp == null) {
+											ctx.getSource().sendError(Component.literal("Belum ada blueprint aktif."));
+											return 0;
+										}
+										try {
+											var out = LitematicFormatIO.exportBlueprint(bp, StringArgumentType.getString(ctx, "nama"));
+											ctx.getSource().sendFeedback(Component.literal("§a[Holo] Exported ke §f" + out.getFileName()));
+											return 1;
+										} catch (Exception ex) {
+											ctx.getSource().sendError(Component.literal("Gagal export: " + ex.getMessage()));
+											return 0;
+										}
+									})))
+							.then(ClientCommandManager.literal("import")
+									.then(ClientCommandManager.argument("nama", StringArgumentType.word()).executes(ctx -> {
+										try {
+											Blueprint bp = LitematicFormatIO.importLitematic(StringArgumentType.getString(ctx, "nama"));
+											if (bp == null) {
+												ctx.getSource().sendError(Component.literal("File .litematic tidak ditemukan di folder schematics/."));
+												return 0;
+											}
+											BlockPos anchor = computeFrontAnchor();
+											BlueprintManager.setActive(bp, anchor);
+											ctx.getSource().sendFeedback(Component.literal("§a[Holo] Imported §f" + bp.name + " §7di " + anchor.toShortString()));
+											return 1;
+										} catch (Exception ex) {
+											ctx.getSource().sendError(Component.literal("Gagal import: " + ex.getMessage()));
+											return 0;
+										}
+									})))
+							.then(ClientCommandManager.literal("clear").executes(ctx -> {
+								if (!checkSingleplayer(ctx.getSource())) return 0;
+								SchematicWorldRenderer.clearAll();
+								BlueprintManager.clear();
+								ctx.getSource().sendFeedback(Component.literal("§e[Holo] Hologram & cache dibersihkan."));
+								return 1;
+							})))
 					.then(ClientCommandManager.literal("delete")
 							.then(ClientCommandManager.argument("nama", StringArgumentType.word()).executes(ctx -> {
 								if (!checkSingleplayer(ctx.getSource())) return 0;

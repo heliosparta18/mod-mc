@@ -14,6 +14,8 @@ public final class ModKeybinds {
 	public static KeyMapping undoAction;
 	public static KeyMapping toggleHologram;
 	public static KeyMapping anchorLook;
+	public static KeyMapping toggleMining;
+	public static KeyMapping quickPickBlock;
 
 	private ModKeybinds() {
 	}
@@ -27,6 +29,8 @@ public final class ModKeybinds {
 		undoAction = reg("key.aibuilder.undo_action", GLFW.GLFW_KEY_U, category);
 		toggleHologram = reg("key.aibuilder.toggle_hologram", GLFW.GLFW_KEY_H, category);
 		anchorLook = reg("key.aibuilder.anchor_look", GLFW.GLFW_KEY_J, category);
+		toggleMining = reg("key.aibuilder.toggle_mining", GLFW.GLFW_KEY_UNKNOWN, category);
+		quickPickBlock = reg("key.aibuilder.quick_pick_block", GLFW.GLFW_KEY_UNKNOWN, category);
 	}
 
 	private static KeyMapping reg(String key, int code, KeyMapping.Category cat) {

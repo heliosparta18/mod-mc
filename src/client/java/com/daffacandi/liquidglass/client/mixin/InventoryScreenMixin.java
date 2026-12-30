@@ -1,7 +1,6 @@
 package com.daffacandi.liquidglass.client.mixin;
 
 import com.daffacandi.liquidglass.client.config.GlassConfig;
-import com.daffacandi.liquidglass.client.render.GlassRenderer;
 import com.daffacandi.liquidglass.client.screen.GlassButton;
 import com.daffacandi.liquidglass.client.screen.LiquidGlassConfigScreen;
 import net.minecraft.client.gui.GuiGraphics;
@@ -40,7 +39,14 @@ public abstract class InventoryScreenMixin extends AbstractRecipeBookScreen<Inve
 		if (!cfg.enabled) {
 			return;
 		}
-		GlassRenderer.renderGlassPanelWithColor(g, this.leftPos + 25, this.topPos + 7, 51, 72, 6.0f, 0x44000000, 0.2f);
+		// Layer 1 flat preview frame (no nested glass rim inside main inventory panel)
+		int px = this.leftPos + 25;
+		int py = this.topPos + 7;
+		g.fill(px + 1, py + 1, px + 50, py + 78, 0x1C000000);
+		g.fill(px, py, px + 51, py + 1, 0x22FFFFFF);
+		g.fill(px, py + 78, px + 51, py + 79, 0x22FFFFFF);
+		g.fill(px, py + 1, px + 1, py + 78, 0x22FFFFFF);
+		g.fill(px + 50, py + 1, px + 51, py + 78, 0x22FFFFFF);
 		if (this.minecraft != null && this.minecraft.player != null) {
 			InventoryScreen.renderEntityInInventoryFollowsMouse(
 					g, this.leftPos + 26, this.topPos + 8, this.leftPos + 75, this.topPos + 78,

@@ -76,6 +76,21 @@ public final class HonorNetworking {
 		}
 	}
 
+	public record VillagerAggroPayload(int entityId, boolean attacking) implements CustomPacketPayload {
+		public static final Type<VillagerAggroPayload> TYPE =
+				new Type<>(Identifier.fromNamespaceAndPath("honor", "villager_aggro"));
+		public static final StreamCodec<FriendlyByteBuf, VillagerAggroPayload> CODEC = StreamCodec.composite(
+				ByteBufCodecs.INT, VillagerAggroPayload::entityId,
+				ByteBufCodecs.BOOL, VillagerAggroPayload::attacking,
+				VillagerAggroPayload::new
+		);
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+	}
+
 	public record PayBountyPayload(int emeralds) implements CustomPacketPayload {
 		public static final Type<PayBountyPayload> TYPE =
 				new Type<>(Identifier.fromNamespaceAndPath("honor", "pay_bounty"));
@@ -96,6 +111,55 @@ public final class HonorNetworking {
 		public static final StreamCodec<FriendlyByteBuf, OpenScreenPayload> CODEC = StreamCodec.composite(
 				ByteBufCodecs.STRING_UTF8, OpenScreenPayload::leaderboard,
 				OpenScreenPayload::new
+		);
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+	}
+
+	public record VillageEventBannerPayload(byte eventType, byte honorTier, boolean isVictory, String text) implements CustomPacketPayload {
+		public static final Type<VillageEventBannerPayload> TYPE =
+				new Type<>(Identifier.fromNamespaceAndPath("honor", "event_banner"));
+		public static final StreamCodec<FriendlyByteBuf, VillageEventBannerPayload> CODEC = StreamCodec.of(
+				(buf, p) -> {
+					buf.writeByte(p.eventType);
+					buf.writeByte(p.honorTier);
+					buf.writeBoolean(p.isVictory);
+					buf.writeUtf(p.text == null ? "" : p.text);
+				},
+				buf -> new VillageEventBannerPayload(
+						buf.readByte(),
+						buf.readByte(),
+						buf.readBoolean(),
+						buf.readUtf()
+				)
+		);
+
+		@Override
+		public Type<? extends CustomPacketPayload> type() {
+			return TYPE;
+		}
+	}
+
+	/** kind: 1 = OUTLAW village entry banner (KOF '97 bevel), 2 = mini gift/milestone toast */
+	public record HonorToastPayload(byte kind, byte honorTier, String title, String subtitle) implements CustomPacketPayload {
+		public static final Type<HonorToastPayload> TYPE =
+				new Type<>(Identifier.fromNamespaceAndPath("honor", "toast"));
+		public static final StreamCodec<FriendlyByteBuf, HonorToastPayload> CODEC = StreamCodec.of(
+				(buf, p) -> {
+					buf.writeByte(p.kind);
+					buf.writeByte(p.honorTier);
+					buf.writeUtf(p.title == null ? "" : p.title);
+					buf.writeUtf(p.subtitle == null ? "" : p.subtitle);
+				},
+				buf -> new HonorToastPayload(
+						buf.readByte(),
+						buf.readByte(),
+						buf.readUtf(),
+						buf.readUtf()
+				)
 		);
 
 		@Override

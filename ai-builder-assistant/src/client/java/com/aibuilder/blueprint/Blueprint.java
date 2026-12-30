@@ -39,14 +39,14 @@ public class Blueprint {
 
 	public Blueprint(String name, int[] size, List<BlockEntry> blocks) {
 		this.name = name;
-		int sx = size != null && size.length >= 3 ? Math.max(1, Math.min(32, size[0])) : 1;
-		int sy = size != null && size.length >= 3 ? Math.max(1, Math.min(32, size[1])) : 1;
-		int sz = size != null && size.length >= 3 ? Math.max(1, Math.min(32, size[2])) : 1;
+		int sx = size != null && size.length >= 3 ? Math.max(1, Math.min(128, size[0])) : 1;
+		int sy = size != null && size.length >= 3 ? Math.max(1, Math.min(128, size[1])) : 1;
+		int sz = size != null && size.length >= 3 ? Math.max(1, Math.min(128, size[2])) : 1;
 		this.size = new int[]{sx, sy, sz};
 		if (blocks == null) {
 			this.blocks = List.of();
-		} else if (blocks.size() > 2000) {
-			this.blocks = List.copyOf(blocks.subList(0, 2000));
+		} else if (blocks.size() > 25000) {
+			this.blocks = List.copyOf(blocks.subList(0, 25000));
 		} else {
 			this.blocks = List.copyOf(blocks);
 		}
