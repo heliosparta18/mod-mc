@@ -2,6 +2,8 @@ package com.daffacandi.claritystream.client.music.core;
 
 import com.google.gson.Gson;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -19,20 +21,21 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Loads synced LRC lyrics from local sidecar files (<track>.lrc)
  * or asynchronously from lrclib.net (free, no API key), with in-memory caching.
  */
 public final class LyricsManager implements AutoCloseable {
+	private static final Logger LOGGER = LoggerFactory.getLogger("ClarityLyrics");
 	private static final LyricsManager INSTANCE = new LyricsManager();
 	private static final Gson GSON = new Gson();
-	private static final Pattern LRC_TIME = Pattern.compile("\\[(\\d{1,2}):(\\d{2})(?:\\.(\\d{1,3}))?]");
+	private static final String USER_AGENT = "clarity-stream/1.0 (Minecraft Fabric 1.21.11)";
 
 	private final HttpClient http = HttpClient.newBuilder()
-			.connectTimeout(Duration.ofSeconds(10))
+			.connectTimeout(Duration.ofSeconds(5))
+			.followRedirects(HttpClient.Redirect.NORMAL)
 			.build();
 	private final ExecutorService executor = Executors.newSingleThreadExecutor(r -> {
 		Thread t = new Thread(r, "Clarity-Lyrics-Fetcher");
@@ -41,6 +44,8 @@ public final class LyricsManager implements AutoCloseable {
 	});
 	private final Map<String, List<LyricLine>> cache = new ConcurrentHashMap<>();
 	private final Map<String, Boolean> inFlight = new ConcurrentHashMap<>();
+	private final AtomicLong requestGeneration = new AtomicLong(0L);
+	private volatile String activeTrackKey = "";
 
 	// 5-second periodic sync & tempo reconciliation against WATERMeDIA real-time clock
 	private static final long SYNC_CHECK_INTERVAL_MS = 5000L;
@@ -69,15 +74,39 @@ public final class LyricsManager implements AutoCloseable {
 		return trackId != null && inFlight.containsKey(trackId);
 	}
 
+	private static String normalizeKey(TrackState state) {
+		String artist = cleanQuery(state.artist()).replaceAll("(?i)\\s*-\\s*Topic$", "").trim();
+		String title = cleanQuery(state.title());
+		if ((artist.isEmpty() || artist.equalsIgnoreCase("Unknown")) && title.contains(" - ")) {
+			String[] parts = title.split(" - ", 2);
+			artist = parts[0].trim();
+			title = parts[1].trim();
+		}
+		return (artist.toLowerCase(java.util.Locale.ROOT) + "|" + title.toLowerCase(java.util.Locale.ROOT));
+	}
+
+	public void triggerFetchIfNeeded(TrackState state) {
+		if (!state.hasTrack()) return;
+		String key = normalizeKey(state);
+		if (!cache.containsKey(key)) {
+			requestFetch(state, key);
+		}
+	}
+
 	public ActiveLyric resolve(TrackState state) {
 		if (!state.hasTrack()) {
 			syncedTrackId = "";
+			activeTrackKey = "";
 			return ActiveLyric.NONE;
 		}
-		String key = state.trackId();
+		String key = normalizeKey(state);
+		if (!key.equals(activeTrackKey)) {
+			activeTrackKey = key;
+			requestGeneration.incrementAndGet();
+		}
 		List<LyricLine> lines = cache.get(key);
 		if (lines == null) {
-			requestFetch(state);
+			requestFetch(state, key);
 			return ActiveLyric.NONE;
 		}
 		if (lines.isEmpty()) {
@@ -98,8 +127,8 @@ public final class LyricsManager implements AutoCloseable {
 			anchorWallMs = now;
 			lastObservedStatePosMs = rawPos;
 		} else {
-			// Detect manual seek immediately
-			if (lastObservedStatePosMs >= 0L && Math.abs(rawPos - lastObservedStatePosMs) > 1200L) {
+			// Detect seek or audio-latency drift immediately
+			if (lastObservedStatePosMs >= 0L && Math.abs(rawPos - lastObservedStatePosMs) > 600L) {
 				anchorAudioMs = rawPos;
 				anchorWallMs = now;
 				lastSyncCheckWallMs = now;
@@ -107,17 +136,11 @@ public final class LyricsManager implements AutoCloseable {
 			}
 			lastObservedStatePosMs = rawPos;
 
-			// Every 5 seconds: reconcile interpolated lyric clock with WATERMeDIA audio position
-			if (now - lastSyncCheckWallMs >= SYNC_CHECK_INTERVAL_MS) {
-				long expectedPos = anchorAudioMs + (now - anchorWallMs);
-				long drift = rawPos - expectedPos;
-				if (Math.abs(drift) > 60L) {
-					driftCorrectionMs = Math.max(-600L, Math.min(600L, drift));
-					anchorAudioMs = rawPos;
-					anchorWallMs = now;
-				} else {
-					driftCorrectionMs = 0L;
-				}
+			// Keep lyric clock tightly locked to latency-compensated audio position
+			if (now - lastSyncCheckWallMs >= 1000L) {
+				anchorAudioMs = rawPos;
+				anchorWallMs = now;
+				driftCorrectionMs = 0L;
 				lastSyncCheckWallMs = now;
 			}
 		}
@@ -149,22 +172,28 @@ public final class LyricsManager implements AutoCloseable {
 		return new ActiveLyric(cur.text(), next, prog);
 	}
 
-	private void requestFetch(TrackState state) {
-		String key = state.trackId();
+	private void requestFetch(TrackState state, String key) {
 		if (inFlight.putIfAbsent(key, Boolean.TRUE) != null) {
 			return;
 		}
+		final long token = requestGeneration.get();
+		final String trackId = state.trackId();
 		executor.submit(() -> {
 			try {
-				List<LyricLine> parsed = tryLocalLrc(key);
+				List<LyricLine> parsed = tryLocalLrc(trackId);
 				if (parsed.isEmpty()) {
 					parsed = tryLrcLib(state.title(), state.artist(), state.durationMs());
 				}
+				// Cache only confirmed results (null = transient network error, allow retry later)
 				if (parsed != null) {
 					cache.put(key, parsed);
+					LOGGER.info("[Lyrics] Result -> key='{}' lines={}", key, parsed.size());
 				}
-			} catch (Throwable ignored) {
-				// Do not permanently cache empty on transient network/timeout errors
+				if (token != requestGeneration.get()) {
+					return; // Stale response ignored for active display
+				}
+			} catch (Throwable t) {
+				LOGGER.warn("[Lyrics] Error -> key='{}' err={}", key, t.toString());
 			} finally {
 				inFlight.remove(key);
 			}
@@ -172,16 +201,16 @@ public final class LyricsManager implements AutoCloseable {
 	}
 
 	private static List<LyricLine> tryLocalLrc(String trackId) {
-		if (trackId.startsWith("smtc:")) {
+		if (trackId == null || trackId.isBlank() || trackId.contains(":") || trackId.startsWith("http")) {
 			return List.of();
 		}
 		int dot = trackId.lastIndexOf('.');
 		String stem = dot > 0 ? trackId.substring(0, dot) : trackId;
-		Path lrcPath = MusicConfig.get().resolveMusicDirectory().resolve(stem + ".lrc");
-		if (!Files.isRegularFile(lrcPath)) {
-			return List.of();
-		}
 		try {
+			Path lrcPath = MusicConfig.get().resolveMusicDirectory().resolve(stem + ".lrc");
+			if (!Files.isRegularFile(lrcPath)) {
+				return List.of();
+			}
 			return parseLrc(Files.readString(lrcPath, StandardCharsets.UTF_8));
 		} catch (Throwable ignored) {
 			return List.of();
@@ -194,14 +223,19 @@ public final class LyricsManager implements AutoCloseable {
 		if (cleanTitle.isEmpty()) {
 			return List.of();
 		}
-		String cleanArtist = cleanQuery(artist);
+		String cleanArtist = cleanQuery(artist).replaceAll("(?i)\\s*-\\s*Topic$", "").trim();
 		if (cleanTitle.contains(" - ")) {
 			String[] parts = cleanTitle.split(" - ", 2);
-			cleanArtist = parts[0].trim();
-			cleanTitle = parts[1].trim();
+			String lhs = parts[0].trim();
+			String rhs = parts[1].trim();
+			if (!lhs.isEmpty() && !rhs.isEmpty()) {
+				cleanArtist = lhs;
+				cleanTitle = rhs;
+			}
 		}
 		cleanArtist = cleanArtist.replaceAll("(?i)\\s*(feat\\.|ft\\.|,|&| x ).*$", "").trim();
 		cleanTitle = cleanTitle.replaceAll("(?i)\\s*(feat\\.|ft\\.).*$", "").trim();
+		LOGGER.info("[Lyrics] Fetch -> artist='{}' title='{}' dur={}s", cleanArtist, cleanTitle, durationMs / 1000L);
 		try {
 			String url = "https://lrclib.net/api/get?track_name="
 					+ URLEncoder.encode(cleanTitle, StandardCharsets.UTF_8)
@@ -210,12 +244,13 @@ public final class LyricsManager implements AutoCloseable {
 					+ (durationMs > 1000L ? "&duration=" + (durationMs / 1000L) : "");
 
 			HttpRequest req = HttpRequest.newBuilder(URI.create(url))
-					.timeout(Duration.ofSeconds(15))
-					.header("User-Agent", "Clarity-Minecraft-Mod/1.0")
+					.timeout(Duration.ofSeconds(5))
+					.header("User-Agent", USER_AGENT)
 					.GET()
 					.build();
 
 			HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+			LOGGER.info("[Lyrics] GET HTTP {} for '{}'", resp.statusCode(), cleanTitle);
 			if (resp.statusCode() == 200) {
 				LrcLibResponse data = GSON.fromJson(resp.body(), LrcLibResponse.class);
 				List<LyricLine> fromExact = extractFromLrcObj(data, durationMs);
@@ -224,56 +259,67 @@ public final class LyricsManager implements AutoCloseable {
 				}
 			}
 
-			String q = (cleanArtist + " " + cleanTitle).trim();
-			String searchUrl = "https://lrclib.net/api/search?q=" + URLEncoder.encode(q, StandardCharsets.UTF_8);
-			HttpRequest searchReq = HttpRequest.newBuilder(URI.create(searchUrl))
-					.timeout(Duration.ofSeconds(15))
-					.header("User-Agent", "Clarity-Minecraft-Mod/1.0")
-					.GET()
-					.build();
-			HttpResponse<String> searchResp = http.send(searchReq, HttpResponse.BodyHandlers.ofString());
-			if (searchResp.statusCode() == 200) {
-				LrcLibResponse[] arr = GSON.fromJson(searchResp.body(), LrcLibResponse[].class);
-				if (arr != null) {
-					double targetSec = durationMs / 1000.0;
-					LrcLibResponse bestSynced = null;
-					double bestDiff = Double.MAX_VALUE;
-					for (LrcLibResponse item : arr) {
-						if (item != null && item.duration >= 30.0 && item.syncedLyrics != null && !item.syncedLyrics.isBlank()) {
-							double diff = targetSec > 1.0 ? Math.abs(item.duration - targetSec) : 0.0;
-							if (diff < bestDiff) {
-								bestDiff = diff;
-								bestSynced = item;
-							}
-						}
-					}
-					if (bestSynced != null) {
-						return parseLrc(bestSynced.syncedLyrics);
-					}
-					for (LrcLibResponse item : arr) {
-						List<LyricLine> plain = extractFromLrcObj(item, durationMs);
-						if (!plain.isEmpty()) {
-							return plain;
-						}
-					}
-				}
-				return List.of();
+			// Fallback 1: search artist + title
+			String q1 = (cleanArtist + " " + cleanTitle).trim();
+			List<LyricLine> s1 = searchLrcLib(q1, durationMs);
+			if (!s1.isEmpty()) return s1;
+
+			// Fallback 2: search title only (fixes channel/artist mismatches)
+			if (!cleanArtist.isEmpty() && !q1.equals(cleanTitle)) {
+				List<LyricLine> s2 = searchLrcLib(cleanTitle, durationMs);
+				if (!s2.isEmpty()) return s2;
 			}
-		} catch (Throwable ignored) {
+			return List.of();
+		} catch (Throwable t) {
+			LOGGER.warn("[Lyrics] Error -> HTTP fetch failed for '{}': {}", cleanTitle, t.toString());
 			return null;
 		}
-		return null;
+	}
+
+	private List<LyricLine> searchLrcLib(String query, long durationMs) throws Exception {
+		String searchUrl = "https://lrclib.net/api/search?q=" + URLEncoder.encode(query, StandardCharsets.UTF_8);
+		HttpRequest searchReq = HttpRequest.newBuilder(URI.create(searchUrl))
+				.timeout(Duration.ofSeconds(5))
+				.header("User-Agent", USER_AGENT)
+				.GET()
+				.build();
+		HttpResponse<String> searchResp = http.send(searchReq, HttpResponse.BodyHandlers.ofString());
+		LOGGER.info("[Lyrics] SEARCH HTTP {} q='{}'", searchResp.statusCode(), query);
+		if (searchResp.statusCode() != 200) return List.of();
+
+		LrcLibResponse[] arr = GSON.fromJson(searchResp.body(), LrcLibResponse[].class);
+		if (arr == null || arr.length == 0) return List.of();
+
+		double targetSec = durationMs / 1000.0;
+		String qLower = query.toLowerCase(java.util.Locale.ROOT);
+		LrcLibResponse bestSynced = null;
+		double bestScore = Double.MAX_VALUE;
+		for (LrcLibResponse item : arr) {
+			if (item == null || item.syncedLyrics == null || item.syncedLyrics.isBlank()) continue;
+			double diff = targetSec > 1.0 ? Math.abs(item.duration - targetSec) : 0.0;
+			// Penalize mismatched versions (live/remix/slowed/sped up/cover/karaoke) unless queried
+			String nameLow = ((item.trackName == null ? "" : item.trackName) + " " + (item.albumName == null ? "" : item.albumName)).toLowerCase(java.util.Locale.ROOT);
+			double penalty = 0.0;
+			for (String tag : new String[]{"live", "remix", "slowed", "sped up", "speed up", "karaoke", "instrumental", "cover", "acoustic"}) {
+				if (nameLow.contains(tag) && !qLower.contains(tag)) penalty += 20.0;
+			}
+			// Strongly prefer tight duration matches (<= 3s), reject extreme mismatches when better exist
+			double score = diff + penalty + (diff > 3.0 ? 8.0 : 0.0);
+			if (score < bestScore) {
+				bestScore = score;
+				bestSynced = item;
+			}
+		}
+		if (bestSynced != null) {
+			LOGGER.info("[Lyrics] Picked '{}' dur={}s (target={}s)",
+					bestSynced.trackName, Math.round(bestSynced.duration), Math.round(targetSec));
+		}
+		return bestSynced != null ? parseLrc(bestSynced.syncedLyrics) : List.of();
 	}
 
 	private static List<LyricLine> extractFromLrcObj(@Nullable LrcLibResponse data, long durationMs) {
-		if (data == null) {
-			return List.of();
-		}
-		if (data.syncedLyrics != null && !data.syncedLyrics.isBlank()) {
+		if (data != null && data.syncedLyrics != null && !data.syncedLyrics.isBlank()) {
 			return parseLrc(data.syncedLyrics);
-		}
-		if (data.plainLyrics != null && !data.plainLyrics.isBlank()) {
-			return distributePlainLyrics(data.plainLyrics, durationMs > 0 ? durationMs : 180_000L);
 		}
 		return List.of();
 	}
@@ -311,29 +357,7 @@ public final class LyricsManager implements AutoCloseable {
 	}
 
 	private static List<LyricLine> parseLrc(String lrc) {
-		List<LyricLine> result = new ArrayList<>();
-		for (String line : lrc.split("\\R")) {
-			Matcher m = LRC_TIME.matcher(line);
-			String text = LRC_TIME.matcher(line).replaceAll("").trim();
-			if (text.isEmpty()) {
-				continue;
-			}
-			while (m.find()) {
-				long min = Long.parseLong(m.group(1));
-				long sec = Long.parseLong(m.group(2));
-				String frac = m.group(3);
-				long ms = 0L;
-				if (frac != null) {
-					if (frac.length() == 1) ms = Long.parseLong(frac) * 100L;
-					else if (frac.length() == 2) ms = Long.parseLong(frac) * 10L;
-					else ms = Long.parseLong(frac);
-				}
-				long totalMs = (min * 60L + sec) * 1000L + ms;
-				result.add(new LyricLine(totalMs, text));
-			}
-		}
-		result.sort(Comparator.comparingLong(LyricLine::timeMs));
-		return List.copyOf(result);
+		return LyricParser.parse(lrc);
 	}
 
 	@Override
@@ -345,6 +369,10 @@ public final class LyricsManager implements AutoCloseable {
 
 	private static final class LrcLibResponse {
 		double duration;
+		@Nullable
+		String trackName;
+		@Nullable
+		String albumName;
 		@Nullable
 		String syncedLyrics;
 		@Nullable

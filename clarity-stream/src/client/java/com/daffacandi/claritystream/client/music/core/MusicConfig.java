@@ -22,6 +22,7 @@ public final class MusicConfig {
 	public boolean showNowPlayingHud = true;
 	public float hudScale = 1.0f;
 	public boolean showLyrics = true;
+	public boolean showLyricsInIsland = false;
 	public int offsetX = 12;
 	public int offsetY = 12;
 	public boolean hideInF3 = true;
@@ -375,7 +376,8 @@ public final class MusicConfig {
 			loaded.clamp();
 			loaded.ensureMusicDir();
 			return loaded;
-		} catch (IOException e) {
+		} catch (Exception e) {
+			org.slf4j.LoggerFactory.getLogger("ClarityMusic").warn("[ClarityMusic] Gagal membaca clarity-music.json ({}), fallback ke default", e.getMessage());
 			MusicConfig fallback = new MusicConfig();
 			fallback.ensureMusicDir();
 			return fallback;

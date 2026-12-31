@@ -1,6 +1,7 @@
 package com.daffacandi.claritystream.client.music.render;
 
 import com.daffacandi.claritystream.client.music.core.HudState;
+import com.daffacandi.claritystream.client.music.core.LyricsManager;
 import com.daffacandi.claritystream.client.music.core.MusicConfig;
 import com.daffacandi.claritystream.client.music.core.MusicManager;
 import com.daffacandi.claritystream.client.music.core.ShuffleDeck;
@@ -35,6 +36,10 @@ public final class DynamicIslandOverlay {
 	private static float springVel = 0.0f;
 	private static float compactWidthAnim = 118.0f;
 	private static float curTitleR = 255.0f, curTitleG = 255.0f, curTitleB = 255.0f;
+	private static String lastDisplayText = "";
+	private static String prevDisplayText = "";
+	private static long textTransitionStartMs = 0L;
+	private static final long TEXT_TRANSITION_MS = 240L;
 	private static long lastNs = System.nanoTime();
 
 	private DynamicIslandOverlay() {}
@@ -133,16 +138,31 @@ public final class DynamicIslandOverlay {
 		Font font = mc.font;
 		MusicGlassRenderer renderer = manager.renderer();
 
-		// Dynamic compact width: min 118px, grows naturally with title up to 240px, smoothly sliding!
-		int minCompactW = Math.min(screenW - 24, 118);
-		int maxCompactW = Math.min(screenW - 24, 240);
-		String compactTitle = track.hasTrack() ? track.title() : "";
+		// Resolve display text: synced lyric line when showLyricsInIsland is ON, else track title
+		String compactText = track.hasTrack() ? track.title() : "";
+		if (track.hasTrack() && MusicConfig.get().showLyricsInIsland) {
+			LyricsManager.ActiveLyric activeLyric = LyricsManager.get().resolve(track);
+			if (activeLyric != null && activeLyric.current() != null && !activeLyric.current().isBlank()) {
+				compactText = activeLyric.current();
+			}
+		}
+		if (!compactText.equals(lastDisplayText)) {
+			prevDisplayText = lastDisplayText;
+			lastDisplayText = compactText;
+			textTransitionStartMs = System.currentTimeMillis();
+		}
+
+		// Fluid frame-rate independent auto-resize (96px .. 72% scaledWidth), symmetrically centered
+		int minCompactW = Math.min(screenW - 24, 96);
+		int maxCompactW = Math.min(screenW - 24, Math.max(96, Math.round(screenW * 0.72f)));
 		int barAreaW = 5 * 2 + 4 * 2; // 18px waveform bars
-		int rawNeededW = compactTitle.isEmpty()
+		int rawNeededW = compactText.isEmpty()
 				? minCompactW
-				: (10 + 12 + 7 + ClarityFont.width(font, compactTitle) + 8 + barAreaW + 10);
+				: (10 + 12 + 7 + ClarityFont.width(font, compactText) + 8 + barAreaW + 10);
 		float targetCompactW = Math.max(minCompactW, Math.min(maxCompactW, rawNeededW));
-		compactWidthAnim += (targetCompactW - compactWidthAnim) * Math.min(1.0f, dt * 8.5f);
+		float speed = (targetCompactW > compactWidthAnim) ? 14.0f : 10.0f;
+		float factor = 1.0f - (float) Math.exp(-speed * dt);
+		compactWidthAnim += (targetCompactW - compactWidthAnim) * factor;
 
 		int compactW = Math.round(compactWidthAnim);
 		int compactH = 20;
@@ -208,10 +228,45 @@ public final class DynamicIslandOverlay {
 		if (track.hasTrack()) {
 			int titleX = artX + artSize + 7;
 			int maxTitleW = Math.max(8, startX - titleX - 8);
-			String trimmed = trimEllipsis(font, track.title(), maxTitleW);
-			if (!trimmed.isEmpty()) {
-				g.drawString(font, ClarityFont.text(trimmed), titleX, y + (h - 8) / 2, accentCol, false);
+			int baseY = y + (h - 8) / 2;
+			long elapsed = System.currentTimeMillis() - textTransitionStartMs;
+			float rawT = Math.max(0.0f, Math.min(1.0f, elapsed / (float) TEXT_TRANSITION_MS));
+			// Smooth easeOutCubic curve for organic liquid morph feel
+			float t = 1.0f - (float) Math.pow(1.0 - rawT, 3.0);
+			int rgb = accentCol & 0x00FFFFFF;
+
+			g.enableScissor(titleX - 2, y + 1, startX - 2, y + h - 1);
+			// Outgoing line: scales down gently, glides upward, dissolves out
+			if (rawT < 1.0f && !prevDisplayText.isEmpty()) {
+				int prevA = Math.round((1.0f - t) * (1.0f - t) * 255.0f);
+				if (prevA > 4) {
+					String oldTrim = trimEllipsis(font, prevDisplayText, maxTitleW);
+					float oldScale = 1.0f - 0.12f * t;
+					float oldCx = titleX + ClarityFont.width(font, oldTrim) * 0.5f;
+					float oldCy = baseY + 4.0f - t * 5.0f;
+					g.pose().pushMatrix();
+					g.pose().translate(oldCx, oldCy);
+					g.pose().scale(oldScale, oldScale);
+					g.pose().translate(-oldCx, -oldCy);
+					g.drawString(font, ClarityFont.text(oldTrim), titleX, Math.round(oldCy - 4.0f), (prevA << 24) | rgb, false);
+					g.pose().popMatrix();
+				}
 			}
+			// Incoming line: morphs in from 0.90 -> 1.0 scale, glides up from +5px, sharpens in
+			int curA = Math.round((rawT < 1.0f ? t : 1.0f) * 255.0f);
+			String trimmed = trimEllipsis(font, lastDisplayText, maxTitleW);
+			if (!trimmed.isEmpty() && curA > 4) {
+				float curScale = rawT < 1.0f ? (0.90f + 0.10f * t) : 1.0f;
+				float curCx = titleX + ClarityFont.width(font, trimmed) * 0.5f;
+				float curCy = baseY + 4.0f + (1.0f - t) * 5.0f;
+				g.pose().pushMatrix();
+				g.pose().translate(curCx, curCy);
+				g.pose().scale(curScale, curScale);
+				g.pose().translate(-curCx, -curCy);
+				g.drawString(font, ClarityFont.text(trimmed), titleX, Math.round(curCy - 4.0f), (curA << 24) | rgb, false);
+				g.pose().popMatrix();
+			}
+			g.disableScissor();
 		}
 
 		long now = System.currentTimeMillis();

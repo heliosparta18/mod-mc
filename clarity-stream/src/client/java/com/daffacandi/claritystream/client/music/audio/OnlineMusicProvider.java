@@ -367,12 +367,8 @@ public final class OnlineMusicProvider implements MusicProvider {
 		MusicSourceProvider.TrackCandidate cand = candidateMap.get(item.id());
 
 		MusicSourceProvider.ResolvedStream resolved = null;
-		// 2. Fast pure-HTTP exact match (JS/SC) for YT clicks -> starts in ~1-2s without spawning yt-dlp.exe
-		if ("yt".equals(item.providerId()) && cand != null) {
-			resolved = fetcher.tryFastExactMatchForYt(cand);
-		}
-		// 3. Standard resolver (yt-dlp / provider HTTP) if no fast exact match
-		if (resolved == null && seq == playSeq.get()) {
+		// 2. Always resolve YT directly first so audio matches the exact track & lyric timestamps (no SC/DZ swap drift!)
+		if (seq == playSeq.get()) {
 			try {
 				if (cand != null) {
 					resolved = fetcher.resolveStream(cand);
@@ -380,6 +376,10 @@ public final class OnlineMusicProvider implements MusicProvider {
 			} catch (Exception e) {
 				LOGGER.warn("[OnlineNativeAudio] Gagal resolve stream {}: {}", item.badgeCode(), e.getMessage());
 			}
+		}
+		// 3. Only if direct resolve failed, try fast exact match bridge for YT
+		if (resolved == null && "yt".equals(item.providerId()) && cand != null && seq == playSeq.get()) {
+			resolved = fetcher.tryFastExactMatchForYt(cand);
 		}
 
 		if (seq != playSeq.get()) return;
@@ -495,8 +495,7 @@ public final class OnlineMusicProvider implements MusicProvider {
 				} else {
 					buffering = false;
 					playing.set(false);
-					// Never silently skip away from the song the user explicitly picked!
-					setError("Lagu ini tidak bisa diputar (sumber bermasalah)");
+					setError(formatUserError(reason));
 					publishState(item, idx, 0L, lastError);
 				}
 			}
@@ -526,7 +525,26 @@ public final class OnlineMusicProvider implements MusicProvider {
 				LOGGER.warn("[OnlineNativeAudio] Primary YT fallback gagal untuk {}: {}", item.title(), e.getMessage());
 			}
 		}
-		// 2. Try an alternative provider candidate for the SAME song (matching title/artist)
+		// 2. Try alternative YT candidate for the SAME song (e.g. - Topic vs [OFFICIAL], max 1 retry)
+		if ("yt".equals(item.providerId())) {
+			SearchResult altYt = findAlternativeYtCandidate(item);
+			if (altYt != null) {
+				MusicSourceProvider.TrackCandidate altYtCand = candidateMap.get(altYt.id());
+				if (altYtCand != null) {
+					try {
+						MusicSourceProvider.ResolvedStream altStream = fetcher.resolveStream(altYtCand);
+						if (altStream != null && altStream.url() != null && !altStream.url().isBlank()) {
+							LOGGER.info("[OnlineNativeAudio] Fallback YT kandidat alternatif: {}", altYt.title());
+							playWithNativeFfmpeg(item, idx, seq, altStream.url(), altStream.httpHeaders(), false);
+							return;
+						}
+					} catch (Exception e) {
+						LOGGER.warn("[OnlineNativeAudio] Alternatif YT gagal untuk {}: {}", altYt.title(), e.getMessage());
+					}
+				}
+			}
+		}
+		// 3. Try an alternative provider candidate for the SAME song (matching title/artist)
 		SearchResult alt = findAlternativeCandidate(item);
 		if (alt != null) {
 			MusicSourceProvider.TrackCandidate altCand = candidateMap.get(alt.id());
@@ -538,15 +556,41 @@ public final class OnlineMusicProvider implements MusicProvider {
 						playWithNativeFfmpeg(item, idx, seq, altStream.url(), altStream.httpHeaders(), false);
 						return;
 					}
-				} catch (Exception ignored) {
+				} catch (Exception e) {
+					LOGGER.warn("[OnlineNativeAudio] Alternatif {} gagal: {}", alt.badgeCode(), e.getMessage());
 				}
 			}
 		}
-		// 3. Do NOT jump to a different song — keep the user's selected song and show a clear error
+		// 4. Do NOT jump to a different song — keep the user's selected song and show a clear error
 		buffering = false;
 		playing.set(false);
-		setError("Lagu ini tidak bisa diputar (sumber bermasalah)");
+		setError(formatUserError(reason));
 		publishState(item, idx, 0L, lastError);
+	}
+
+	private static String formatUserError(@Nullable String reason) {
+		if (reason == null || reason.isBlank()) return "Sumber stream bermasalah";
+		String low = reason.toLowerCase(Locale.ROOT);
+		if (low.contains("403") || low.contains("forbidden")) return "Server menolak akses (403)";
+		if (low.contains("429") || low.contains("rate")) return "Terlalu banyak permintaan (429)";
+		if (low.contains("timeout") || low.contains("timed out")) return "Koneksi stream timeout";
+		if (low.contains("codec") || low.contains("format") || low.contains("didukung")) return "Format audio tidak didukung";
+		if (low.contains("tidak tersedia")) return "Stream audio tidak tersedia";
+		return "Gagal memutar (" + (reason.length() > 42 ? reason.substring(0, 42) + "..." : reason) + ")";
+	}
+
+	@Nullable
+	private SearchResult findAlternativeYtCandidate(SearchResult failed) {
+		String core = normalizeTitleCore(failed.title());
+		if (core.isEmpty()) return null;
+		for (SearchResult r : results) {
+			if (!"yt".equals(r.providerId()) || r.id().equals(failed.id())) continue;
+			String rCore = normalizeTitleCore(r.title());
+			if (!rCore.isEmpty() && (rCore.equals(core) || rCore.contains(core) || core.contains(rCore))) {
+				return r;
+			}
+		}
+		return null;
 	}
 
 	private static final java.util.Map<String, Long> PROVIDER_COOLDOWN_UNTIL = new java.util.concurrent.ConcurrentHashMap<>();
