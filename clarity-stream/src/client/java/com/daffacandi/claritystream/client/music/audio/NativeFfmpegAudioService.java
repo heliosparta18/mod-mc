@@ -37,9 +37,11 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class NativeFfmpegAudioService implements AutoCloseable {
 	private static final Logger LOGGER = LoggerFactory.getLogger("ClarityFFmpeg");
 	private static final AudioFormat OUT_FORMAT = new AudioFormat(44100.0f, 16, 2, true, false);
-	private static final int LINE_BUFFER_BYTES = 131072; // ~743ms buffer at 44.1kHz stereo 16-bit for glitch-free playback
-	private String cachedEqPreset = "";
-	private float cachedBassGain = 1.0f, cachedMidGain = 1.0f, cachedTrebleGain = 1.0f;
+	private static final int LINE_BUFFER_BYTES = 176400; // 1.0s hardware buffer at 44.1kHz stereo 16-bit for glitch-free playback
+	private static final int PCM_QUEUE_CAPACITY = 48;
+	private static final int PREBUFFER_CHUNKS = 8;
+	private static final int REBUFFER_CHUNKS = 4;
+	private float cachedBassDb = Float.NaN, cachedMidDb = Float.NaN, cachedTrebleDb = Float.NaN;
 
 	static {
 		try {
@@ -64,6 +66,9 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 	private volatile float duckFactor = 1.0f;
 	private volatile long currentPosMs = 0L;
 	private volatile long totalDurationMs = 0L;
+	private volatile long playbackBaseMs = 0L;
+	private volatile long framesAtBase = 0L;
+	private final AtomicLong queuedPcmBytes = new AtomicLong(0L);
 	private volatile boolean playing = false;
 	private volatile boolean buffering = false;
 	@Nullable
@@ -126,7 +131,20 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 	}
 
 	public long currentTimeMs() {
-		return currentPosMs;
+		SourceDataLine l = activeLine;
+		if (l == null) {
+			return currentPosMs;
+		}
+		try {
+			long deltaFrames = Math.max(0L, l.getLongFramePosition() - framesAtBase);
+			long hwMs = playbackBaseMs + (deltaFrames * 1000L) / 44100L;
+			if (totalDurationMs > 0L) {
+				return Math.min(totalDurationMs, Math.max(0L, hwMs));
+			}
+			return Math.max(0L, hwMs);
+		} catch (Throwable ignored) {
+			return currentPosMs;
+		}
 	}
 
 	public long durationMs() {
@@ -230,6 +248,12 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 	private boolean cachedVocalBoost = false;
 	private float replayGain = 1.0f;
 	private float eqLowL, eqLowR, eqHighL, eqHighR;
+	// Lightweight circular delay line for real-time stereo Reverb / Echo (zero per-frame allocation)
+	private static final int REVERB_BUF_LEN = 16384; // ~371ms @ 44.1kHz
+	private final float[] revBufL = new float[REVERB_BUF_LEN];
+	private final float[] revBufR = new float[REVERB_BUF_LEN];
+	private int revIdx = 0;
+	private float revLpL = 0.0f, revLpR = 0.0f;
 
 	private void decodeAndPlay(long gen, String uri, @Nullable Map<String, String> headers, Callbacks cb) {
 		if (gen != generation.get()) return;
@@ -254,7 +278,7 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 				avutil.av_dict_set(opts, "reconnect_streamed", "1", 0);
 				avutil.av_dict_set(opts, "reconnect_delay_max", "3", 0);
 				avutil.av_dict_set(opts, "rw_timeout", "7000000", 0);
-				avutil.av_dict_set(opts, "buffer_size", "262144", 0);
+				avutil.av_dict_set(opts, "buffer_size", "524288", 0);
 				avutil.av_dict_set(opts, "analyzeduration", "500000", 0);
 				avutil.av_dict_set(opts, "probesize", "500000", 0);
 				avutil.av_dict_set(opts, "user_agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36", 0);
@@ -325,6 +349,8 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 			line.open(OUT_FORMAT, LINE_BUFFER_BYTES);
 			applyLineVolume(line, volume);
 			line.start();
+			playbackBaseMs = 0L;
+			framesAtBase = line.getLongFramePosition();
 			activeLine = line;
 
 			pkt = avcodec.av_packet_alloc();
@@ -334,16 +360,39 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 			outPtr = new PointerPointer<>(1).put(0, outBuf);
 			byte[] javaBuf = new byte[maxOutSamples * 4];
 
-			// Producer-consumer PCM ring queue (~1.5s headroom) decoupling decode from SourceDataLine.write
-			final java.util.concurrent.ArrayBlockingQueue<byte[]> pcmQueue = new java.util.concurrent.ArrayBlockingQueue<>(24);
+			// Producer-consumer PCM ring queue with pre-buffer + underrun re-buffer headroom
+			final java.util.concurrent.ArrayBlockingQueue<byte[]> pcmQueue = new java.util.concurrent.ArrayBlockingQueue<>(PCM_QUEUE_CAPACITY);
 			final AtomicBoolean consumerRun = new AtomicBoolean(true);
+			final AtomicBoolean prebuffering = new AtomicBoolean(true);
+			final AtomicBoolean decodeDone = new AtomicBoolean(false);
 			final SourceDataLine outLine = line;
 			final Thread outThread = new Thread(() -> {
 				while (consumerRun.get() && gen == generation.get()) {
 					try {
-						byte[] chunk = pcmQueue.poll(25, java.util.concurrent.TimeUnit.MILLISECONDS);
+						if (paused.get()) {
+							Thread.sleep(15L);
+							continue;
+						}
+						if (prebuffering.get()) {
+							if (pcmQueue.size() >= PREBUFFER_CHUNKS || decodeDone.get()) {
+								prebuffering.set(false);
+							} else {
+								Thread.sleep(8L);
+								continue;
+							}
+						}
+						byte[] chunk = pcmQueue.poll(40, java.util.concurrent.TimeUnit.MILLISECONDS);
 						if (chunk != null) {
+							queuedPcmBytes.addAndGet(-chunk.length);
 							outLine.write(chunk, 0, chunk.length);
+						} else if (!decodeDone.get() && outLine.available() >= LINE_BUFFER_BYTES - 8192) {
+							// Prevent rapid 1-frame micro-stutter on brief network/CPU dip
+							prebuffering.set(true);
+							int target = Math.min(REBUFFER_CHUNKS, PREBUFFER_CHUNKS);
+							while (consumerRun.get() && gen == generation.get() && !paused.get() && !decodeDone.get() && pcmQueue.size() < target) {
+								Thread.sleep(8L);
+							}
+							prebuffering.set(false);
 						}
 					} catch (InterruptedException ie) {
 						break;
@@ -372,7 +421,13 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 					avcodec.avcodec_flush_buffers(codecCtx);
 					swresample.swr_init(swr);
 					pcmQueue.clear();
+					queuedPcmBytes.set(0L);
+					prebuffering.set(true);
 					line.flush();
+					if (seekRet >= 0) {
+						playbackBaseMs = seekTarget;
+						framesAtBase = line.getLongFramePosition();
+					}
 					bqLow.reset(); bqMid.reset(); bqHigh.reset();
 					if (seekRet >= 0) {
 						currentPosMs = seekTarget;
@@ -434,12 +489,21 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 									&& !pcmQueue.offer(copy, 25, java.util.concurrent.TimeUnit.MILLISECONDS)) {
 								// wait briefly for consumer headroom
 							}
+							if (gen == generation.get() && !paused.get()) {
+								queuedPcmBytes.addAndGet(copy.length);
+							}
 						}
 					}
 				}
 				avcodec.av_packet_unref(pkt);
 			}
 
+			decodeDone.set(true);
+			prebuffering.set(false);
+			long drainWaitStart = System.currentTimeMillis();
+			while (gen == generation.get() && !pcmQueue.isEmpty() && System.currentTimeMillis() - drainWaitStart < 1500L) {
+				Thread.sleep(15L);
+			}
 			consumerRun.set(false);
 			outThread.interrupt();
 			try { outThread.join(120); } catch (InterruptedException ignored) {}
@@ -457,6 +521,7 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 			}
 		} finally {
 			activeLine = null;
+			queuedPcmBytes.set(0L);
 			buffering = false;
 			if (line != null) {
 				try {
@@ -492,28 +557,30 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 		float leftGain = (cfg.balance > 0.0f ? (1.0f - cfg.balance) : 1.0f) * preamp;
 		float rightGain = (cfg.balance < 0.0f ? (1.0f + cfg.balance) : 1.0f) * preamp;
 
-		// RBJ 2nd-order Biquad EQ + Vocal Boost (recalculated only when preset or vocalBoost changes)
+		// RBJ 2nd-order Biquad EQ + Vocal Boost (combines preset + custom Bass/Mid/Treble sliders live!)
 		String preset = cfg.eqPreset == null ? "Flat" : cfg.eqPreset;
 		boolean vocal = cfg.vocalBoost;
-		if (!preset.equals(cachedEqPreset) || vocal != cachedVocalBoost) {
-			cachedEqPreset = preset;
-			cachedVocalBoost = vocal;
-			float[] eq = eqGainsForPreset(preset);
-			float bassDb = (float) (20.0 * Math.log10(Math.max(0.25f, eq[0])));
-			float midDb = (float) (20.0 * Math.log10(Math.max(0.25f, eq[1])));
-			float trebleDb = (float) (20.0 * Math.log10(Math.max(0.25f, eq[2])));
-			if (vocal) {
-				midDb += 3.5f;
-				bassDb -= 1.8f;
-			}
+		float[] eq = eqGainsForPreset(preset);
+		float bassDb = (float) (20.0 * Math.log10(Math.max(0.25f, eq[0]))) + cfg.eqBassDb;
+		float midDb = (float) (20.0 * Math.log10(Math.max(0.25f, eq[1]))) + cfg.eqMidDb;
+		float trebleDb = (float) (20.0 * Math.log10(Math.max(0.25f, eq[2]))) + cfg.eqTrebleDb;
+		if (vocal) {
+			midDb += 3.5f;
+			bassDb -= 1.8f;
+		}
+		bassDb = Math.max(-18.0f, Math.min(18.0f, bassDb));
+		midDb = Math.max(-18.0f, Math.min(18.0f, midDb));
+		trebleDb = Math.max(-18.0f, Math.min(18.0f, trebleDb));
+		if (Float.isNaN(cachedBassDb) || Math.abs(bassDb - cachedBassDb) > 0.05f
+				|| Math.abs(midDb - cachedMidDb) > 0.05f || Math.abs(trebleDb - cachedTrebleDb) > 0.05f) {
+			cachedBassDb = bassDb;
+			cachedMidDb = midDb;
+			cachedTrebleDb = trebleDb;
 			bqLow.setLowShelf(120.0f, 44100.0f, bassDb);
 			bqMid.setPeaking(1600.0f, 44100.0f, 1.1f, midDb);
 			bqHigh.setHighShelf(6000.0f, 44100.0f, trebleDb);
-			cachedBassGain = Math.abs(bassDb) > 0.1f ? 2.0f : 1.0f;
-			cachedMidGain = Math.abs(midDb) > 0.1f ? 2.0f : 1.0f;
-			cachedTrebleGain = Math.abs(trebleDb) > 0.1f ? 2.0f : 1.0f;
 		}
-		boolean eqActive = cachedBassGain > 1.5f || cachedMidGain > 1.5f || cachedTrebleGain > 1.5f;
+		boolean eqActive = Math.abs(bassDb) > 0.1f || Math.abs(midDb) > 0.1f || Math.abs(trebleDb) > 0.1f;
 
 		// Gentle ReplayGain auto-leveling (RMS follower targeting ~0.22 RMS, clamped 0.65x..1.45x)
 		double sqSum = 0.0;
@@ -534,6 +601,13 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 
 		float totalL = leftGain * replayGain;
 		float totalR = rightGain * replayGain;
+		float virtAmt = Math.max(0.0f, Math.min(1.0f, cfg.virtualizer));
+		float revAmt = Math.max(0.0f, Math.min(1.0f, cfg.reverb));
+		boolean virtActive = virtAmt > 0.01f;
+		boolean revActive = revAmt > 0.01f;
+		float sideScale = 1.0f + virtAmt * 1.40f;
+		float revMix = revAmt * 0.42f;
+
 		for (int i = 0; i + 3 < byteCount; i += 4) {
 			short ls = (short) ((pcm[i + 1] << 8) | (pcm[i] & 0xFF));
 			short rs = (short) ((pcm[i + 3] << 8) | (pcm[i + 2] & 0xFF));
@@ -542,6 +616,28 @@ public final class NativeFfmpegAudioService implements AutoCloseable {
 			if (eqActive) {
 				lf = bqHigh.processL(bqMid.processL(bqLow.processL(lf)));
 				rf = bqHigh.processR(bqMid.processR(bqLow.processR(rf)));
+			}
+			// Real Mid/Side Stereo Virtualizer 3D
+			if (virtActive) {
+				float mid = (lf + rf) * 0.5f;
+				float side = (lf - rf) * 0.5f * sideScale;
+				lf = mid + side;
+				rf = mid - side;
+			}
+			// Real Multi-Tap Damped Stereo Reverb / Echo
+			if (revActive) {
+				int t1 = (revIdx - 2073 + REVERB_BUF_LEN) % REVERB_BUF_LEN;  // ~47ms
+				int t2 = (revIdx - 4817 + REVERB_BUF_LEN) % REVERB_BUF_LEN;  // ~109ms
+				int t3 = (revIdx - 7639 + REVERB_BUF_LEN) % REVERB_BUF_LEN;  // ~173ms
+				float wetL = (revBufL[t1] * 0.50f + revBufR[t2] * 0.32f + revBufL[t3] * 0.22f);
+				float wetR = (revBufR[t1] * 0.50f + revBufL[t2] * 0.32f + revBufR[t3] * 0.22f);
+				revLpL += (wetL - revLpL) * 0.35f;
+				revLpR += (wetR - revLpR) * 0.35f;
+				revBufL[revIdx] = lf + revLpL * 0.38f;
+				revBufR[revIdx] = rf + revLpR * 0.38f;
+				revIdx = (revIdx + 1) % REVERB_BUF_LEN;
+				lf += revLpL * revMix;
+				rf += revLpR * revMix;
 			}
 			lf *= totalL;
 			rf *= totalR;

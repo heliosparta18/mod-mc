@@ -5,23 +5,28 @@ import com.daffacandi.claritystream.client.music.audio.MusicProvider;
 import com.daffacandi.claritystream.client.music.core.HudState;
 import com.daffacandi.claritystream.client.music.core.MusicManager;
 import com.daffacandi.claritystream.client.music.render.DynamicIslandOverlay;
+import com.daffacandi.claritystream.client.music.render.MusicExpandedScreen;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import org.lwjgl.glfw.GLFW;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Registers all music player keybinds in Minecraft Controls and dispatches actions on client tick.
  */
 public final class MusicInputHandler {
+	private static final Logger LOGGER = LoggerFactory.getLogger("ClarityMusic");
 	private static final float VOLUME_STEP = 0.05f;
 
 	private static KeyMapping playPauseKey;
 	private static KeyMapping nextTrackKey;
 	private static KeyMapping prevTrackKey;
 	private static KeyMapping toggleExpandKey;
+	private static KeyMapping openListKey;
 
 	private MusicInputHandler() {
 	}
@@ -33,6 +38,7 @@ public final class MusicInputHandler {
 		nextTrackKey = registerKey("key.liquidglass.music.next", GLFW.GLFW_KEY_RIGHT_BRACKET, category);
 		prevTrackKey = registerKey("key.liquidglass.music.prev", GLFW.GLFW_KEY_LEFT_BRACKET, category);
 		toggleExpandKey = registerKey("key.liquidglass.music.expand", GLFW.GLFW_KEY_N, category);
+		openListKey = registerKey("key.liquidglass.music.open_list", GLFW.GLFW_KEY_M, category);
 
 		ClientTickEvents.END_CLIENT_TICK.register(MusicInputHandler::onClientTick);
 	}
@@ -49,7 +55,23 @@ public final class MusicInputHandler {
 	private static void onClientTick(Minecraft mc) {
 		MusicManager manager = MusicManager.get();
 
-		// N toggles Dynamic Island Expanded (M removed per user request)
+		// M opens/closes the full music list screen (MusicExpandedScreen)
+		while (openListKey.consumeClick()) {
+			try {
+				if (mc.screen instanceof MusicExpandedScreen) {
+					mc.screen.onClose();
+				} else if (mc.screen == null) {
+					if (manager.hudState() == HudState.DISABLED) {
+						manager.enable();
+					}
+					mc.setScreen(new MusicExpandedScreen());
+				}
+			} catch (Throwable t) {
+				LOGGER.error("[ClarityMusic] Gagal membuka MusicExpandedScreen via tombol M", t);
+			}
+		}
+
+		// N toggles Dynamic Island Expanded
 		while (toggleExpandKey.consumeClick()) {
 			if (manager.hudState() == HudState.DISABLED) {
 				manager.enable();
